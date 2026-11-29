@@ -3,6 +3,7 @@
     python run.py
 
 也可以双击本文件（Windows 下关联到 Python 时）。
+启动失败会弹窗说明原因，并以退出码 1 结束。
 """
 from __future__ import annotations
 
@@ -14,4 +15,4 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 from biobuzz_sim.gui.sandbox import run_gui  # noqa: E402
 
 if __name__ == "__main__":
-    run_gui()
+    raise SystemExit(run_gui())

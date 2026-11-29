@@ -1,16 +1,19 @@
-"""HIVE 翻转沙盒（桌面应用，Tkinter + MuJoCo 实时物理）。
+"""HIVE 翻转沙盒（桌面应用，Tkinter + MuJoCo）。
 
-双击运行：python tools/hive_sandbox.py
+启动：
+    python run.py                    # 仓库根目录，不用 pip install
+    python -m biobuzz_sim            # 装成包以后
+    biobuzz-sim                      # 装成包以后的命令行入口
 
 功能：
-  · 快捷按钮：投 1/2/4/6/8/10 个花粉、3N+1P/3N+2P/3N+3P、7P
-  · 清空重来 / 暂停继续 / 速度 0.1× 1×
-  · 实时读数：HIVE 角度、格内球数、阻尼器长度、是否翻转
-  · 鼠标拖动旋转视角、滚轮缩放
+  · 选择投红队还是蓝队 HIVE
+  · 数量滑条 1–30 + 预设按钮 1/4/7/8/10，投花粉或投花蜜
+  · 暂停继续 / 速度 1× 0.5× 0.1×
+  · 实时读数：两边角度、格内载荷（克）、翻转阈值、帧率
+  · 鼠标拖动旋转视角、滚轮缩放、窗口可自由拉伸
 
-物理完全实时：每一帧都是 MuJoCo 刚算出来的。HIVE 的角度限位由
-框架侧挡块在 ±30° 做硬限位（已删掉 tendon 的 limited/range 挡墙）；
-阻尼器（直线 tendon）提供 ±30° 两个稳定位的回复力矩。
+球和场地是实时物理。HIVE 的翻转是**固定动画**（由格内载荷触发）：
+载荷达到 8 个花粉（199.2 g）或等效重量即翻到对称的另一侧，可反复翻转。
 """
 from __future__ import annotations
 
@@ -31,6 +34,9 @@ from biobuzz_sim.physics import cell_geometry  # noqa: E402
 
 W, H = 960, 640
 
+# 单帧最多允许的物理子步数（防止拖窗口后 dt 巨大时卡死）
+MAX_SUBSTEPS = 240
+
 
 class Sandbox:
     """物理世界 + 操作（与 GUI 解耦，便于单独测试）。"""
@@ -45,6 +51,7 @@ class Sandbox:
         self.fire_queue: list = []
         self._next_fire = 0.0
         self.W, self.H = W, H
+        self._sim_accum = 0.0        # 未消耗的仿真时间（避免 int() 截断累积误差）
         # 把机器人停在场内角落（之前停在 2.6,2.6 是围墙外，会飘在场地外）
         # 站位间距 0.8 m：0.35 m 会让相邻车体互相插入（实测 wheel↔chassis −51 mm），
         # 开局就把整车顶歪。
@@ -72,7 +79,9 @@ class Sandbox:
                                              self.m._qpos_adr(b) + 3].copy()
         mujoco.mj_forward(self.m.model, self.m.data)
         # 小篮子里多球挤压容易数值爆炸：缩小时步 + 增加解算器迭代
-        self.m.model.opt.timestep = 0.0041666667
+        # 用精确的 1/240 而不是 0.0041666667：后者比真值大 7e-10，
+        # 累计会让「10 s 墙钟只推进 9.996 s」这种看得见的偏差。
+        self.m.model.opt.timestep = 1.0 / 240.0
         self.m.model.opt.iterations = 30
         self.m.model.opt.tolerance = 1e-8
         self.renderer = mujoco.Renderer(self.m.model, height=self.H, width=self.W)
@@ -249,9 +258,22 @@ class Sandbox:
 
     # ------------------------------------------------ 推进 / 渲染
     def step(self, dt: float):
-        n = max(1, int(dt / self.m.model.opt.timestep))
-        for _ in range(n):
-            self.m.step(self.m.model.opt.timestep)
+        """按墙钟时间 dt 推进物理。
+
+        ⚠ 不能用 `int(dt / timestep)`：30 fps 下 1/30 ÷ 0.0041666667 = 7.999999936，
+        int() 会截断成 7，每帧少算一个子步 → 仿真比墙钟慢 12.5%。
+        这里改成累计余数，保证长跑不漂。
+        """
+        ts = self.m.model.opt.timestep
+        self._sim_accum += dt
+        n = int(self._sim_accum / ts)
+        if n > MAX_SUBSTEPS:
+            n = MAX_SUBSTEPS
+            self._sim_accum = 0.0          # 追赶不上就丢弃余量，避免雪崩
+        else:
+            self._sim_accum -= n * ts
+        for _ in range(max(1, n)):
+            self.m.step(ts)
         # 停放的球钉在原地（否则 m.step 会把它们挪到机器人料仓并互相挤压）
         for b, pos in getattr(self, "parked", {}).items():
             qb = self.m._qpos_adr(b)
@@ -319,13 +341,70 @@ BTN_BG = "#222a33"
 BTN_ON = "#2b9dff"
 
 
-def run_gui():
+def _explain_startup_error(exc: BaseException) -> str:
+    """把启动期的异常翻译成用户看得懂的提示。"""
+    text = f"{type(exc).__name__}: {exc}"
+    low = text.lower()
+
+    if isinstance(exc, ModuleNotFoundError) or "no module named" in low:
+        return (
+            "缺少 Python 依赖，仿真无法启动。\n\n"
+            f"{text}\n\n"
+            "在仓库目录里执行：\n"
+            "    pip install mujoco numpy pyyaml pillow"
+        )
+
+    if any(k in low for k in ("opengl", "glfw", "glad", "wgl", "fatalerror")):
+        return (
+            "显卡/驱动不支持 OpenGL，3D 画面无法创建。\n\n"
+            f"{text}\n\n"
+            "常见原因：\n"
+            "  · 在虚拟机 / 远程桌面里运行\n"
+            "  · 显卡驱动太旧或未安装\n"
+            "  · 独显未启用（笔记本请检查显卡切换设置）\n\n"
+            "处理：更新显卡驱动，或换一台有可用 OpenGL 3.1+ 的机器。"
+        )
+
+    return (
+        "启动时发生未预期的错误。\n\n"
+        f"{text}\n\n"
+        "详细信息见控制台输出。"
+    )
+
+
+def _report_startup_error(root, exc: BaseException) -> None:
+    """弹窗报告启动失败；没有 tkinter 对话框时退回控制台。"""
+    import traceback
+
+    msg = _explain_startup_error(exc)
+    traceback.print_exc()
+    try:
+        from tkinter import messagebox
+        messagebox.showerror("BIOBUZZ HIVE Sim 启动失败", msg)
+    except Exception:
+        print("\n[启动失败]\n" + msg)
+    try:
+        root.destroy()
+    except Exception:
+        pass
+
+
+def run_gui() -> int:
+    """启动沙盒。返回进程退出码（0 = 正常退出，1 = 启动失败）。"""
     import tkinter as tk
     from PIL import Image, ImageTk
 
-    sb = Sandbox()
-
+    # 先建 root 再建物理世界：这样 Sandbox() 抛异常时还能弹窗，
+    # 而不是「双击 run.py 什么都不发生、只有一闪而过的 traceback」。
     root = tk.Tk()
+    root.withdraw()
+    try:
+        sb = Sandbox()
+    except BaseException as exc:            # noqa: BLE001 - 启动期一律兜住
+        _report_startup_error(root, exc)
+        return 1
+    root.deiconify()
+
     root.title("HIVE 翻转沙盒 · 实时物理")
     root.configure(bg=GUI_BG)
     root.geometry(f"{W}x{H + 170}")
@@ -383,12 +462,26 @@ def run_gui():
                          font=("Consolas", 14, "bold"))
     max_balls = len(sb.pollen) + len(sb.nectar)
 
+    def on_scale(v):
+        count["n"] = int(float(v))
+        count_lbl.config(text=str(count["n"]))
+
+    def set_count(n: int):
+        """程序化设置数量。
+
+        ⚠ tkinter 的 Scale.set() **不会**触发 command 回调，所以必须
+        自己同步 count / 标签，否则预设按钮会「滑块动了但投球数没变」。
+        """
+        n = max(1, min(int(n), scale.cget("to")))
+        count["n"] = n
+        scale.set(n)
+        count_lbl.config(text=str(n))
+
     scale = tk.Scale(row1, from_=1, to=max(1, min(30, max_balls)),
                      orient="horizontal", showvalue=0, length=260,
                      bg=GUI_BG, fg="#9fe3b0", troughcolor="#2a333d",
                      highlightthickness=0, sliderrelief="flat",
-                     command=lambda v: (count.update(n=int(float(v))),
-                                        count_lbl.config(text=str(int(float(v))))))
+                     command=on_scale)
     scale.set(count["n"])
 
     tk.Label(row1, text="投放数量", bg=GUI_BG, fg="#9fe3b0",
@@ -411,7 +504,7 @@ def run_gui():
     row2.grid(row=2, column=0, columnspan=8, sticky="w", pady=(6, 0))
 
     for n in (1, 4, 7, 8, 10):
-        mk(row2, f"{n}", lambda n=n: (scale.set(n),), width=4).pack(side="left", padx=2)
+        mk(row2, f"{n}", lambda n=n: set_count(n), width=4).pack(side="left", padx=2)
     tk.Label(row2, text="   ", bg=GUI_BG).pack(side="left")
 
     def toggle():
@@ -527,7 +620,8 @@ def run_gui():
 
     root.after(60, loop)
     root.mainloop()
+    return 0
 
 
 if __name__ == "__main__":
-    run_gui()
+    raise SystemExit(run_gui())

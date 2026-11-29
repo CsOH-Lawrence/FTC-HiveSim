@@ -18,6 +18,7 @@ BIOBUZZ 物理层（MuJoCo 内核）— 一场比赛
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -126,8 +127,6 @@ class MjMatch:
         self.tip_mass_kg = float(self.cfg.hive.tip_mass_kg)
         self.tip_threshold = 8          # 仅供参考/显示（8 个 pollen 的等效载荷）
         self.tipping_duration = 4.0     # s（整体节奏；保留 cubic 加速曲线）
-        self._angle_prev: Dict[str, float] = {}
-        self._angle_accum: Dict[str, float] = {}
         self._tips: Dict[str, int] = {"red": 0, "blue": 0}
         self._pending: List[Tuple[int, float]] = []
         self._preload_idx: Dict[str, List[int]] = {}
@@ -217,7 +216,9 @@ class MjMatch:
                         continue          # 地砖由地面平面承担
                     px, py, pz = e["pos"]
                     hx, hy, hz = e["half"]
-                    qw, qx, qy, qz = e["quat"]
+                    # collision_parts.json 的四元数是 **xyzw**（w 在最后），
+                    # 与 nav.py 的解包顺序一致；MJCF 需要 wxyz，所以要换位。
+                    qx, qy, qz, qw = e["quat"]
                     parts.append(
                         f'    <geom type="box" pos="{_f(px)} {_f(py)} {_f(pz)}" '
                         f'size="{_f(hx)} {_f(hy)} {_f(hz)}" '
@@ -305,8 +306,6 @@ class MjMatch:
             self.hive_body[alliance] = bid
             self.hive_joint_q[alliance] = int(self.model.jnt_qposadr[jid])
             self.data.qpos[self.hive_joint_q[alliance]] = stop
-            self._angle_prev[alliance] = stop
-            self._angle_accum[alliance] = 0.0
 
         # 机器人暂时移除（用户要求先专注 HIVE/球/场地）
         for key, alliance, idx in (("A", "red", 0), ("B", "red", 1),
@@ -969,13 +968,6 @@ class MjMatch:
             self._update_hive_tipping(alliance, dt)
         mujoco.mj_step(self.model, self.data)
         self.time += dt
-        for alliance in ("red", "blue"):
-            a = self._hive_angle(alliance)
-            self._angle_accum[alliance] += a - self._angle_prev[alliance]
-            self._angle_prev[alliance] = a
-            tips = int(abs(self._angle_accum[alliance]) // math.pi)
-            if tips > self._tips[alliance]:
-                self._tips[alliance] = tips
         self._volunteer_update(dt)
         if self.viewer is not None:
             self.viewer.sync()
@@ -1007,6 +999,10 @@ class MjMatch:
                 st["state"] = "idle"
                 st["rest"] = st["end"]
                 st["cooldown"] = 1.0        # 翻完停 1 s 再允许下一次触发
+                # 一次翻转完成 = 一次 TIP。计分只能在这里 +1：
+                # 之前用「关节累计转角 // π」，但一次翻转只有 60°(π/3)，
+                # 永远够不到 π，导致 tips 恒为 0、score() 恒为 0 分。
+                self._tips[alliance] += 1
             return
 
         # idle：锁定在静止角，等待上格载荷达到阈值
@@ -1076,11 +1072,22 @@ class MjMatch:
 
     # -----------------------------------------------------------------
     def wheel_contacts(self, key: str) -> int:
-        """指定机器人有几个轮子接触地面。"""
-        rob = self.robots[key]
+        """指定机器人有几个轮子接触地面。
+
+        只在机器人子系统启用时才有意义（当前 build() 不生成机器人，直接返回 0）。
+        轮子的 geom 名是 `{key}{wi}_hub` 与 `roll_{key}{wi}_{i}_g`。
+        """
+        if key not in self.robots:
+            return 0
+        pat = re.compile(rf"^(?:roll_)?{re.escape(key)}\d_")
+        wheel_geoms = {
+            g for g in range(self.model.ngeom)
+            if pat.match(self.model.geom(g).name or "")
+        }
+        if not wheel_geoms:
+            return 0
         n = 0
-        for wi in range(4):
-            g = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, f"wheel_{key}{wi}_drive")
+        for g in wheel_geoms:
             for i in range(self.data.ncon):
                 c = self.data.contact[i]
                 if (c.geom1 == g or c.geom2 == g) and c.dist > -0.02:

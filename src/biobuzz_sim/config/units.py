@@ -46,11 +46,12 @@ ROBOT_EXPAND_M = inch3((18.0, 24.0, 29.0))
 POLLEN_RADIUS_M = inch(2.8) / 2.0     # 1.4 in 半径
 NECTAR_RADIUS_M = inch(3.6) / 2.0     # 1.8 in 半径
 
-# 质量估算（聚乙烯球，密度约 0.95 g/cm³，后续实测标定）
-# 体积 = 4/3 π r³
-import math as _math
-POLLEN_MASS_KG = 0.95e3 * (4 / 3) * _math.pi * (POLLEN_RADIUS_M ** 3)
-NECTAR_MASS_KG = 0.95e3 * (4 / 3) * _math.pi * (NECTAR_RADIUS_M ** 3)
+# 质量取自 AndyMark 官方产品页（am-5851 0.055 lb / am-5852 0.091 lb）。
+# ⚠ 不要用「实心球 × 密度」估算：ResisDent 是**空心**滚塑球，
+#   按实心 PE（0.95 g/cm³）算会得到 179 g，比实测的 24.9 g 高 7 倍。
+#   真正生效的质量以 physics_config.yaml 为准，这两个常量仅供快速查阅。
+POLLEN_MASS_KG = 0.0249
+NECTAR_MASS_KG = 0.0413
 
 # 重力（PyBullet 默认）
 GRAVITY_M_S2 = -9.81
