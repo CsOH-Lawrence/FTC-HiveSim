@@ -17,6 +17,7 @@ import numpy as np
 from biobuzz_sim.physics import cell_geometry
 from biobuzz_sim.physics.nav import pure_pursuit
 
+from . import rules
 from .actions import Action
 
 PICKUP_R = 0.38            # m，吸球半径
@@ -49,6 +50,7 @@ class RobotExecutor:
         self.shots = 0
         self.pickup_accum = 0.0
         self.speed = 0.0
+        self.next_place = 0.0
 
     # ------------------------------------------------ 接口
     def set_action(self, action: Action) -> None:
@@ -81,6 +83,23 @@ class RobotExecutor:
                     else:
                         self._stop(turn=err)
                     return
+
+        if a.kind == "flower" and a.target is not None:
+            dist = math.hypot(p2[0] - a.target[0], p2[1] - a.target[1])
+            if dist > 0.62:
+                self._drive_to(a.target, dt)
+            else:
+                self._stop(turn=self._ang_to(a.target))
+                self._maybe_place_flower(a.target)
+            return
+
+        if a.kind == "park" and a.target is not None:
+            dist = math.hypot(p2[0] - a.target[0], p2[1] - a.target[1])
+            if dist > 0.12:
+                self._drive_to(a.target, dt)
+            else:
+                self._stop()
+            return
 
         if a.kind == "hold" and a.target is not None:
             dist = math.hypot(p2[0] - a.target[0], p2[1] - a.target[1])
@@ -119,6 +138,10 @@ class RobotExecutor:
             if rec.get("no_pick_until", 0.0) > w.time:
                 continue
             bp = w.data.xpos[bid]
+            if any(rules.ball_in_flower_volume(float(bp[0]), float(bp[1]),
+                                               float(bp[2]), fi)
+                   for fi in range(len(rules.FLOWER_BASES))):
+                continue
             d2 = (bp[0] - p[0]) ** 2 + (bp[1] - p[1]) ** 2
             if d2 < bd and bp[2] < p[2] + 0.6:
                 best, bd = bid, d2
@@ -314,6 +337,47 @@ class RobotExecutor:
             self.stuck_t = 0.0
             self.prog_pos = None
             self.prog_t = 0.0
+
+
+    # ------------------------------------------------ 放花 / 停车
+    def _ang_to(self, point) -> float:
+        pos = self.world.data.xpos[self.robot.body]
+        ang = math.atan2(point[1] - pos[1], point[0] - pos[0])
+        err = (ang - self.world.robot_yaw(self.key) + math.pi) % (2 * math.pi) - math.pi
+        return float(err)
+
+    def _maybe_place_flower(self, opening) -> bool:
+        """把球从花口上方放下（运动学放置，和吸球同一层抽象）。"""
+        w, r = self.world, self.robot
+        if not r.carried or w.time < self.next_place:
+            return False
+        # 优先放 NECTAR（T-60 后才有意义；pollen 放进去只占位）
+        pick = next((i for i, b in enumerate(r.carried)
+                     if "NECTAR" in str(w.elements[b]["kind"])), 0)
+        bid = r.carried.pop(pick)
+        qa, va = w._qpos_adr(bid), w._qvel_adr(bid)
+        # 放到花筒里现有球的顶上（零速），而不是从 0.72 m 掉下来把球堆砸乱
+        zs = []
+        for ob, orec in w.elements.items():
+            if ob == bid or orec["carried"] or orec["disabled"]:
+                continue
+            p = w.data.xpos[ob]
+            if ((p[0] - opening[0]) ** 2 + (p[1] - opening[1]) ** 2) < 0.07 ** 2 \
+                    and 0.0 < p[2] < 0.70:
+                zs.append(float(p[2]))
+        z = min(0.60, (max(zs) + 0.073) if zs else 0.33)
+        w.data.qpos[qa:qa + 3] = [opening[0], opening[1], z]
+        w.data.qpos[qa + 3:qa + 7] = [1.0, 0.0, 0.0, 0.0]
+        w.data.qvel[va:va + 6] = 0.0
+        rec = w.elements[bid]
+        rec["carried"] = False
+        rec["disabled"] = False
+        rec["initial"] = False
+        rec["no_pick_until"] = w.time + 2.0
+        w.set_ball_active(bid, True)
+        w.set_ball_visible(bid, True)
+        self.next_place = w.time + 0.55
+        return True
 
     def _stop(self, turn: float = 0.0) -> None:
         self.speed = 0.0

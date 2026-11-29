@@ -30,6 +30,15 @@ class HiveObs:
 
 
 @dataclass(frozen=True)
+class FlowerObs:
+    idx: int
+    x: float
+    y: float
+    count: int = 0
+    owner: str = ""
+
+
+@dataclass(frozen=True)
 class BallObs:
     id: int
     kind: str
@@ -45,6 +54,7 @@ class Observation:
     robots: Dict[str, RobotObs] = field(default_factory=dict)
     hives: Dict[str, HiveObs] = field(default_factory=dict)
     balls: Tuple[BallObs, ...] = ()
+    flowers: Tuple[FlowerObs, ...] = ()
     scores: Dict[str, int] = field(default_factory=dict)
 
     def my_robots(self, alliance: str):

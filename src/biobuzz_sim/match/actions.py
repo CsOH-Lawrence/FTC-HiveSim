@@ -6,7 +6,8 @@ from typing import Optional, Tuple
 
 # idle: 停住；collect: 追球 + 吸球；goto: 去某点；
 # shoot: 去站位、对准、发射；hold: 去站位等待（不发射，等队友装满）
-KINDS = ("idle", "collect", "goto", "shoot", "hold")
+# flower: 去花口上方放球；park: 去本联盟 LOADING ZONE 停车
+KINDS = ("idle", "collect", "goto", "shoot", "hold", "flower", "park")
 
 
 @dataclass(frozen=True)

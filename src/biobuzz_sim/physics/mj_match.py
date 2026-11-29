@@ -635,21 +635,23 @@ class MjMatch:
         # 花内 pollen（4 基花 × 4）：位置取 CAD 实测 (0.6,1.7)/(1.7,-0.6)/(-1.7,0.6)/(-0.6,-1.7)
         # 花筒内腔 4×4 in，塞不下 4 个直径 71 mm 的球并排；改为沿 z 堆叠，球间距 ≥ 直径，
         # 避免原来 "4 个球圆周半径 30 mm 互相重叠 28.7 mm" 的开局穿模。
-        FLOWERS_M = ((0.60, 1.70), (1.70, -0.60), (-1.70, 0.60), (-0.60, -1.70))
+        # 花/花园坐标与 match/rules.py 同一份（来自 CAD 胶带/花环实测）
+        from biobuzz_sim.match import rules as _rules
         flower_z_top = float(cfg.flower.opening_height_m) - pr   # 球顶齐花口
         ball_dia = 2.0 * pr
         gap = 0.005
-        for fxy in FLOWERS_M:
+        for fxy in _rules.FLOWER_OPENINGS:
             for k in range(4):
                 z = flower_z_top - k * (ball_dia + gap)
                 specs.append(("POLLEN", (fxy[0], fxy[1], z), pr, pm))
-        # GARDEN（2 处 × 4）：沿 x 以球径 + 间隙摆开，避免 30 mm 间距下 4 个球互相重叠
-        for gxy in ((-60, 48), (60, 48)):
-            ball_dia = 2.0 * pr
-            base = gxy[0] * INCH - 1.5 * (ball_dia + 0.005)
+        # GARDEN（2 处 × 4）：红色西北角、蓝色东南角（胶带实测）
+        for alliance in ("red", "blue"):
+            x0, x1, y0, y1 = _rules.GARDEN[alliance]
+            y = 0.5 * (y0 + y1)
+            base = x0 + 0.09
             for k in range(4):
-                specs.append(("POLLEN", (base + k * (ball_dia + 0.005),
-                                         gxy[1] * INCH, 0.08), pr, pm))
+                specs.append(("POLLEN", (base + k * (ball_dia + 0.005), y, 0.08),
+                              pr, pm))
         # preload（4 台 × 4）：先在机器人上方生成，build 时标记为“已携带”
         for key, alliance, idx_ in (("A", "red", 0), ("B", "red", 1),
                                     ("C", "blue", 0), ("D", "blue", 1)):

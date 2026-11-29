@@ -45,7 +45,8 @@ python run_match.py
 ```
 
 4 台机器人（红 A/B、蓝 C/D）自己打完整一场：AUTO 30 s → 换场 8 s → TELEOP 120 s。
-只统计 HIVE：TIP +20 分，赛末朝上格里的球每个 +2 分。
+按 TU09 Table 10‑2 全量计分：LEAVE / PARK / HIVE TIP / CELL 残留 / FLOWER / GARDEN，
+赛末算 RP（SWARM、POLLINATOR 1/2、胜负）。
 
 - 窗口顶部：阶段 / 剩余时间 / 比分 / TIP 数
 - 按钮：暂停、重开、1×/2×/4×、全景 / 红 HIVE / 蓝 HIVE / 跟随 A

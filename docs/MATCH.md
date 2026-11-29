@@ -27,11 +27,46 @@ python run_batch.py --n 10 --seconds 60
 | 机器人 | 红 A/B、蓝 C/D，共 4 台简化底盘（18 in 级） |
 | 时序 | AUTO 30 s → 换场 8 s → TELEOP 120 s，共 158 s |
 | 每车容量 | 4 个元素（`control_limit`，吸球上限） |
-| 计分（v1） | TIP +20 / 次；赛末朝上格残留球 +2 / 个 |
+| 计分 | Table 10‑2 全量（LEAVE / PARK / TIP / CELL / FLOWER / GARDEN）+ RP |
 | 翻转阈值 | 199.2 g（8 花粉 / 5 花蜜），沿用既有固定动画 |
 
 **单台车永远翻不了**：4 个花粉只有 99.6 g < 199.2 g。所以 AI 的核心行为是
 「两台都装满 4 个 → 一起去同一个 HIVE 的朝上格投篮」。
+
+### 2.1 规则（v2，TU09）
+
+| 得分项 | AUTO | TELEOP | 判定（手册 §10.5） |
+|---|---|---|---|
+| LEAVE | 3 | — | AUTO 结束时不再接触围墙 |
+| PARK | 5 | 5 | 机器人至少部分在 LOADING ZONE |
+| HIVE TIP | 20 | 20 | 从一个稳定位翻到另一个 + 阻尼器接触框架（§10.5.1） |
+| CELL 残留 | — | 2 / 个 | 赛末朝上 CELL 里的 POLLEN/NECTAR |
+| FLOWER 底部 NECTAR | — | 5 / 花 | 该花最低 NECTAR 的颜色 |
+| FLOWER owned | — | 2 / 个 | 最高 NECTAR 的颜色拥有该花；花内所有元素都算它的 |
+| GARDEN | — | 1 / 个 | 球至少部分在 GARDEN；按 GARDEN 颜色记给对应联盟 |
+
+**RP（Table 10‑3，All Other Events）**：
+
+| RP | 条件 |
+|---|---|
+| SWARM | LEAVE + PARK 合计 ≥ 16 分 |
+| POLLINATOR 1 | TIP ≥ 4 |
+| POLLINATOR 2 | TIP ≥ 7 |
+| WIN / TIE | 3 / 1 |
+
+**区域坐标（CAD 胶带实测，场地中心原点）**：
+
+| 区域 | 红 | 蓝 |
+|---|---|---|
+| LOADING ZONE（23×11 in） | x −1.781..−1.501, y 0.607..1.184（西墙） | x 1.501..1.781, y 0.607..1.184（东墙） |
+| GARDEN（23×2 in） | 西北角 x −1.781..−1.204, y 1.730..1.781 | 东南角 x 1.204..1.781, y −1.781..−1.730 |
+
+- FLOWER 开口中心：(0.59, 1.73)、(1.73, −0.59)、(−1.73, 0.59)、(−0.59, −1.73)；
+  scoring volume 为 z 0.30–0.58 m 的环形带，按“至少部分在带内”判定（§10.5.2）。
+- G410：NECTAR 只能在最后 60 s 进花；AI 策略等到 T−60 才去放花。
+- 犯规分值：MINOR +5 / MAJOR +20 给对方（Table 10‑4）；当前只提供 `add_foul` 接口，
+  没有自动判罚（裁判行为不进仿真）。
+- 手册没有给固定 TIP 阈值，199.2 g 是队伍标定值（沿用 v1）。
 
 ---
 
@@ -40,7 +75,8 @@ python run_batch.py --n 10 --seconds 60
 ```
 MatchRunner（runner.py，158 s 主循环）
 ├── MatchClock（clock.py）        阶段 / 剩余时间 / T-60 NECTAR 解锁
-├── Scoreboard（scoring.py）      事件流 → 总分（tip / cell_remnant）
+├── Scoreboard（scoring.py）      事件流 → 总分（AUTO/TELEOP 分账）
+├── rules.py                      Table 10‑2 / RP / 区域 / 花所有权
 ├── ScriptedPolicy ×2（policies.py） Observation → Action（每方 5 Hz）
 ├── TeamCoordinator（策略内部）    分球、站位、装满才进攻
 ├── RobotExecutor ×4（executor.py） A* + 纯跟踪 + 吸球 + 解析弹道
@@ -94,12 +130,12 @@ MatchRunner（runner.py，158 s 主循环）
 | headless 整场（158 s） | 27–37 s（含 4 车 + 56 球的完整物理） |
 | 同 seed 确定性 | 两次 15 s 的比分 / TIP / 事件完全一致 |
 | GUI 渲染 | 960×640，4 车，49.8 fps；1.66× 实时 |
-| 批量用时 | 4 场共 105.3 s（约 26 s/场，单进程） |
-| 自对弈（seed=7 / 3 / 11） | 120:120（6/6 TIP）、134:120（6/6）、100:114（4/5） |
-| 批量 4 场（seed 0–3） | 红均 123.5 / 蓝均 115.5；11.5 TIP/场（双方合计）；胜率 50% / 25% / 25% 平 |
-| 球进格 | 从站位连投 8 球可触发 1 次 TIP；整场 TIP 4–6 次/方 |
+| 批量用时 | 4 场共 115.4 s（约 29 s/场，单进程） |
+| 自对弈 v2（seed=7 / 3 / 11） | 162:127（6/5 TIP，花 26/16，RP 5:1）、152:143（6/6，RP 4:1）、172:168（7/7，RP 5:2） |
+| 批量 4 场 v2（seed 0–3） | 红均 148.5 / 蓝均 136.8；10.75 TIP/场（双方合计）；红方 4:0 |
+| 球进格 | 从站位连投 8 球可触发 1 次 TIP；整场 TIP 5–7 次/方 |
 | 球顶车 | 主动撞球：车体 z 只抬 0.2 mm；球被挡板推开 |
-| 测试 | 新增 14 个比赛用例；全套 29 个用例通过（pytest -q） |
+| 测试 | 新增 20 个比赛/规则用例；全套 35 个用例通过（pytest -q） |
 
 ---
 
@@ -118,12 +154,17 @@ MatchRunner（runner.py，158 s 主循环）
 | 底盘离地 | `chassis_bottom` | 3.5 cm |
 | 偏航角速度上限 | `physics/mj_match.py` `_apply_mecanum` | 2.5 rad/s |
 | 场地/时序 | `config/physics_config.yaml` `match:` | 30 / 8 / 120 s |
+| 得分表 / RP / 区域 | `match/rules.py` | Table 10‑2 / 10‑3；LOADING/GARDEN 胶带实测 |
+| 花 scoring volume | `rules.FLOWER_SCORING_Z` | z 0.30–0.58 m（上环与中环之间） |
 
 ---
 
 ## 7. 已知限制 / 下一步
 
-- **只算 HIVE**：花（4 基 / 所有权）、GARDEN、LEAVE/PARK、RP、犯规都还没做。
+- **规则已到 Table 10‑2 全量**，但判罚只留了 `add_foul` 接口，没有自动裁判。
+- 花是“运动学放置”（球放到筒内现有球顶上），不是从机器人机构里真实推出。
+- 初始 5 个 NECTAR 在手册里属于 ALLIANCE AREA（场外），sim 里作为场内自由球近似。
+- 红蓝胜率偏差（近期红方 3:0 / 4:0）还没调平，属于策略/场地细节，另开一轮。
 - **投篮是解析弹道**：命中率靠 `AIM_SIGMA_DEG` 与出手几何，不是飞轮物理；
   Phase 4 可换真飞轮（`_shoot()` 还在，只是未启用）。
 - **偏航是运动学**：轮子没有真实 45° 滚子，力矩原地转会翘头；平移、球/车碰撞是真实物理。

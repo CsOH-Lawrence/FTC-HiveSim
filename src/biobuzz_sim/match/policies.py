@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Dict, Optional, Protocol
 
+from . import rules
 from .actions import Action
 from .observation import BallObs, Observation, RobotObs
 
@@ -28,6 +29,8 @@ class ScriptedPolicy:
         self.claims: Dict[int, str] = {}
         self.farm_t = 0.0
         self.last_t = 0.0
+        self.flower_claims: Dict[int, str] = {}
+        self.placed_flowers: set = set()
 
     # ------------------------------------------------ 主决策
     def act(self, obs: Observation) -> Dict[str, Action]:
@@ -61,6 +64,20 @@ class ScriptedPolicy:
         acts: Dict[str, Action] = {}
         for i, r in enumerate(my):
             stance = (hive.stances[i] if hive is not None else None)
+            # v2 末段：先花（NECTAR），最后 10 s 停车
+            has_nectar = any("NECTAR" in k for k in r.carrying)
+            if obs.remaining <= 10.0:
+                acts[r.key] = Action("park", target=self._loading_center())
+                continue
+            if obs.remaining <= rules.NECTAR_UNLOCK_REMAINING_S and has_nectar:
+                fl = self._claim_flower(obs, r)
+                if fl is not None:
+                    acts[r.key] = Action("flower", target=(fl.x, fl.y))
+                    # 到花口附近就算"这基花已放过了"，一台车只放 1 个 NECTAR：
+                    # 花筒容量有限，堆多了会把前面的 NECTAR 顶出 scoring volume
+                    if (fl.x - r.x) ** 2 + (fl.y - r.y) ** 2 < 0.75 ** 2:
+                        self.placed_flowers.add(fl.idx)
+                    continue
             if self.mode == "attack" and r.carried > 0 and stance is not None:
                 acts[r.key] = Action("shoot", target=stance, hive=self.alliance)
             elif r.carried >= limit and stance is not None:
@@ -86,6 +103,33 @@ class ScriptedPolicy:
                 best, best_d = b, d
         if best is not None:
             self.claims[best.id] = robot.key
+        return best
+
+
+    def _loading_center(self):
+        x0, x1, y0, y1 = rules.LOADING_ZONE[self.alliance]
+        return (0.5 * (x0 + x1), 0.5 * (y0 + y1))
+
+    def _claim_flower(self, obs: Observation, robot: RobotObs):
+        """选最近的、没被队友认领的花；同一基花只让一台车去放。"""
+        if not obs.flowers:
+            return None
+        live = {f.idx for f in obs.flowers}
+        self.flower_claims = {i: k for i, k in self.flower_claims.items()
+                              if i in live and k in self.my_keys}
+        best = None
+        best_d = 1e9
+        for f in obs.flowers:
+            if f.idx in self.placed_flowers:
+                continue
+            owner = self.flower_claims.get(f.idx)
+            if owner is not None and owner != robot.key:
+                continue
+            d = (f.x - robot.x) ** 2 + (f.y - robot.y) ** 2
+            if d < best_d:
+                best, best_d = f, d
+        if best is not None:
+            self.flower_claims[best.idx] = robot.key
         return best
 
     def _roam_xy(self):

@@ -13,8 +13,9 @@ from biobuzz_sim.physics.mj_match import MjMatch
 from .actions import Action
 from .clock import MatchClock
 from .executor import RobotExecutor
-from .observation import BallObs, HiveObs, Observation, RobotObs
+from .observation import BallObs, FlowerObs, HiveObs, Observation, RobotObs
 from .policies import ManualPolicy, Policy, ScriptedPolicy
+from . import rules
 from .scoring import Scoreboard
 
 POLICY_DT = 0.2          # 策略 5 Hz
@@ -55,6 +56,7 @@ class MatchRunner:
         self._policy_accum = 0.0
         self._accum = 0.0
         self._prev_tips = dict(self.world._tips)
+        self._auto_scored = False
         self.obs: Optional[Observation] = None
         self.finished = False
         self.final: Optional[dict] = None
@@ -83,6 +85,8 @@ class MatchRunner:
         self.world.step(dt)
         self.clock.update(dt)
         self._check_tips()
+        if not self._auto_scored and self.clock.t >= rules.AUTO_S:
+            self._score_auto()
         if self.clock.finished and not self.finished:
             self._finish()
 
@@ -118,15 +122,51 @@ class MatchRunner:
                     self.score.add_tip(alliance, self.world.time, self.clock.phase)
                 self._prev_tips[alliance] = now
 
+    def _score_auto(self) -> None:
+        """AUTO 结束：LEAVE 与 AUTO PARK（10.5 评估时机 F）。"""
+        self._auto_scored = True
+        w = self.world
+        for key, rob in w.robots.items():
+            p = w.data.xpos[rob.body]
+            xy = (float(p[0]), float(p[1]))
+            if not rules.robot_touching_wall(xy):
+                self.score.add_leave(rob.alliance, self.clock.t)
+            if rules.robot_park(xy, rob.alliance):
+                self.score.add_park(rob.alliance, self.clock.t, "AUTO")
+
     def _finish(self) -> None:
         self.finished = True
+        w = self.world
+        t = float(w.time)
+        # CELL 残留（10.5.1）
         for alliance in ("red", "blue"):
-            up = self.world.up_cell_index(alliance)
-            n = sum(1 for bid, rec in self.world.elements.items()
+            up = w.up_cell_index(alliance)
+            n = sum(1 for bid, rec in w.elements.items()
                     if not rec["carried"] and not rec["disabled"]
-                    and self.world._inside_cell(alliance, bid, up))
+                    and w._inside_cell(alliance, bid, up))
             if n:
-                self.score.add_remnant(alliance, n, self.world.time, self.clock.phase)
+                self.score.add_remnant(alliance, n, t, "TELEOP")
+        # FLOWER（10.5.2）：ownership / bottom nectar
+        balls = [{"kind": rec["kind"],
+                  "pos": (float(w.data.xpos[bid][0]), float(w.data.xpos[bid][1]),
+                          float(w.data.xpos[bid][2]))}
+                 for bid, rec in w.elements.items()
+                 if not rec["carried"] and not rec["disabled"]]
+        for idx in range(len(rules.FLOWER_BASES)):
+            tally = rules.tally_flower(idx, balls)
+            if tally.owner is not None:
+                self.score.add_flower(tally, t)
+        # GARDEN（10.5.3）：球只要部分在区域内
+        for alliance in ("red", "blue"):
+            n = rules.tally_garden(alliance, balls)
+            if n:
+                self.score.add_garden(alliance, n, t)
+        # TELEOP PARK（10.5.4）
+        for key, rob in w.robots.items():
+            p = w.data.xpos[rob.body]
+            xy = (float(p[0]), float(p[1]))
+            if rules.robot_park(xy, rob.alliance):
+                self.score.add_park(rob.alliance, t, "TELEOP")
         # 停手，让 GUI 里车慢慢停下
         self.world.controller = None
         self.world.data.xfrc_applied[:] = 0.0
@@ -182,12 +222,27 @@ class MatchRunner:
             if any(w._inside_cell(a, bid, idx)
                    for a in ("red", "blue") for idx in (0, 1)):
                 continue
+            # 花里的球不能从顶部捡（9.7 只允许从底部取 POLLEN）
+            if any(rules.ball_in_flower_volume(float(p[0]), float(p[1]),
+                                               float(p[2]), fi)
+                   for fi in range(len(rules.FLOWER_BASES))):
+                continue
             balls.append(BallObs(bid, rec["kind"], float(p[0]), float(p[1])))
         balls = tuple(balls)
+        all_balls = [{"kind": rec["kind"],
+                      "pos": (float(w.data.xpos[bid][0]), float(w.data.xpos[bid][1]),
+                              float(w.data.xpos[bid][2]))}
+                     for bid, rec in w.elements.items()
+                     if not rec["carried"] and not rec["disabled"]]
+        flowers = []
+        for idx, (ox, oy) in enumerate(rules.FLOWER_OPENINGS):
+            tally = rules.tally_flower(idx, all_balls)
+            flowers.append(FlowerObs(idx, float(ox), float(oy),
+                                     tally.count, tally.owner or ""))
         return Observation(
             time=float(self.world.time), phase=self.clock.phase,
             remaining=self.clock.remaining, robots=robots, hives=hives,
-            balls=balls,
+            balls=balls, flowers=tuple(flowers),
             scores={a: self.score.total(a) for a in ("red", "blue")},
         )
 
@@ -201,6 +256,10 @@ class MatchRunner:
             winner = "blue"
         else:
             winner = "tie"
+        red["rp"] = rules.ranking_points(red["leave_park"], red["tips"],
+                                         winner == "red", winner == "tie")
+        blue["rp"] = rules.ranking_points(blue["leave_park"], blue["tips"],
+                                          winner == "blue", winner == "tie")
         return {
             "seed": self.seed,
             "phase": self.clock.phase,

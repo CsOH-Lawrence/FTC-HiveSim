@@ -20,8 +20,9 @@ def test_short_match_runs_and_scores_add_up():
     for side in ("red", "blue"):
         ev_sum = sum(e["points"] for e in res["events"] if e["alliance"] == side)
         assert res[side]["score"] == ev_sum
-        assert res[side]["score"] == (res[side]["tips"] * 20
-                                      + res[side]["remnant_points"])
+        assert res[side]["score"] == (res[side]["auto_points"]
+                                      + res[side]["teleop_points"])
+        assert res[side]["tips"] * 20 <= res[side]["score"]
     # 机器人必须还在场内、姿态数值正常
     for key, rob in res["robots"].items():
         x, y, z = rob["pos"]

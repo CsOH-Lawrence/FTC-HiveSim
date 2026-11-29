@@ -34,6 +34,8 @@ def _summarize(results: list[dict]) -> dict:
     red = sum(r["red"]["score"] for r in results) / n
     blue = sum(r["blue"]["score"] for r in results) / n
     tips = sum(r["red"]["tips"] + r["blue"]["tips"] for r in results) / n
+    rp = sum(r["red"].get("rp", {}).get("rp", 0)
+             + r["blue"].get("rp", {}).get("rp", 0) for r in results) / n
     wins = {"red": 0, "blue": 0, "tie": 0}
     for r in results:
         wins[r["winner"]] += 1
@@ -42,6 +44,7 @@ def _summarize(results: list[dict]) -> dict:
         "red_mean": round(red, 1),
         "blue_mean": round(blue, 1),
         "tips_per_match": round(tips, 2),
+        "rp_per_match": round(rp, 2),
         "win_rate": {k: round(v / n, 3) for k, v in wins.items()},
     }
 

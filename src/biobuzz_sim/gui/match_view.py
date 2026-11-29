@@ -377,6 +377,10 @@ def run_match_gui(seed: int = 7) -> int:
                  f"{view.W}×{view.H}  {fps['v']:.0f} fps")
         if runner.finished:
             extra = f"比赛结束  红 {sc['red']['score']} : {sc['blue']['score']} 蓝    " + extra
+            if runner.final is not None:
+                rr = runner.final["red"].get("rp", {}).get("rp", 0)
+                bb = runner.final["blue"].get("rp", {}).get("rp", 0)
+                extra += f"    RP {rr}:{bb}"
         if manual["on"]:
             extra += "    玩家：WASD 移动 / 空格投篮 / E 捡球 / Q 停车"
         status_var.set(extra)
