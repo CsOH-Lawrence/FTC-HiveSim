@@ -1,14 +1,17 @@
 """
 BIOBUZZ 物理层（MuJoCo 内核）— 一场比赛
 
-与 PyBullet 版（`biobuzz_sim/physics/match.py`）接口对齐，但物理由 MuJoCo 求解：
+一句话：场地 + 两个 HIVE + 56 个计分球的 MuJoCo 世界。
 
-- 场地：地面平面 + 四面围墙（尺寸来自 STEP 实测）
-- HIVE：hinge 关节 + 角度限位 + 质心偏移（已标定 0.011 m → 官方 6 条判据全过）
-  翻转完全由刚体动力学产生：球在格内产生接触力矩，超过"重力 + 限位"的保持力矩才翻
+- 场地：地面平面 + 四面围墙（尺寸来自 STEP 实测），可选 CAD 体素碰撞体
+- HIVE：hinge 关节，**翻转由状态机驱动**（见 `_update_hive_tipping`）：
+  上格内载荷达到 `tip_mass_kg` 后按缓入曲线从 +30° 转到 −30°，可反复翻。
+  也就是说 hive 的 mass/inertia 仍参与「球撞格壁」的接触，但不会自己翻；
+  `physics_config.yaml` 里的阻尼器 / 静摩擦 / 配重参数目前不参与计算。
 - SCORING ELEMENTS：真实质量/半径（AndyMark 数据）的自由刚体
-- 机器人：自由刚体 + 力控（`xfrc_applied` 速度环），接触仍由 MuJoCo 求解
-- 抓取/发射/志愿者回收：与 PyBullet 版相同的抽象（运动学携带 + 抛射初速）
+- 机器人：**已停用**（`build()` 里机器人被注释掉，`self.robots` 为空）。
+  `_drive_logic` / `_apply_mecanum` / `_shoot` / nav / robot_model 目前都是
+  不会被执行的存量代码，改它们不会影响沙盒行为。
 
 用法：
     with MjMatch(seed=42) as m:
@@ -26,8 +29,8 @@ import mujoco
 import numpy as np
 
 from biobuzz_sim.config.params import HiveParams, PhysicsConfig, load_physics_config
-from biobuzz_sim.physics.robot_loader import RobotModelConfig, load_robot_config
 from biobuzz_sim.physics import cell_geometry
+from biobuzz_sim.physics.robot_loader import RobotModelConfig, load_robot_config
 
 INCH = 0.0254
 
@@ -48,6 +51,18 @@ ROBOT_START_IN = {
 
 def _f(v: float) -> str:
     return f"{float(v):.6g}"
+
+
+def quat_xyzw_to_wxyz(q: Sequence[float]) -> Tuple[float, float, float, float]:
+    """把 CAD 导出里的 (x, y, z, w) 换成 MuJoCo 要的 (w, x, y, z)。
+
+    `collision_parts.json` 用的是 xyzw（w 在**最后**，与 `nav.py` 的
+    ``qx, qy, qz, qw = e["quat"]`` 一致）。原实现按 wxyz 解包，会把
+    x 当成 w 用 —— 生成的碰撞盒朝向全是错的（该分支在
+    `collision_voxel.json` 存在时不会走到，所以一直没暴露）。
+    """
+    qx, qy, qz, qw = (float(v) for v in q)
+    return (qw, qx, qy, qz)
 
 
 def _quat_between(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -126,8 +141,6 @@ class MjMatch:
         self.tip_mass_kg = float(self.cfg.hive.tip_mass_kg)
         self.tip_threshold = 8          # 仅供参考/显示（8 个 pollen 的等效载荷）
         self.tipping_duration = 4.0     # s（整体节奏；保留 cubic 加速曲线）
-        self._angle_prev: Dict[str, float] = {}
-        self._angle_accum: Dict[str, float] = {}
         self._tips: Dict[str, int] = {"red": 0, "blue": 0}
         self._pending: List[Tuple[int, float]] = []
         self._preload_idx: Dict[str, List[int]] = {}
@@ -217,7 +230,7 @@ class MjMatch:
                         continue          # 地砖由地面平面承担
                     px, py, pz = e["pos"]
                     hx, hy, hz = e["half"]
-                    qw, qx, qy, qz = e["quat"]
+                    qw, qx, qy, qz = quat_xyzw_to_wxyz(e["quat"])
                     parts.append(
                         f'    <geom type="box" pos="{_f(px)} {_f(py)} {_f(pz)}" '
                         f'size="{_f(hx)} {_f(hy)} {_f(hz)}" '
@@ -305,8 +318,6 @@ class MjMatch:
             self.hive_body[alliance] = bid
             self.hive_joint_q[alliance] = int(self.model.jnt_qposadr[jid])
             self.data.qpos[self.hive_joint_q[alliance]] = stop
-            self._angle_prev[alliance] = stop
-            self._angle_accum[alliance] = 0.0
 
         # 机器人暂时移除（用户要求先专注 HIVE/球/场地）
         for key, alliance, idx in (("A", "red", 0), ("B", "red", 1),
@@ -575,7 +586,6 @@ class MjMatch:
         strict=True：球必须**完全越过格口**（球心离格口内缩一个半径），用于
         翻转触发计数，避免球还在口沿/口外就被算作"已进格"。
         """
-        hp = self.cfg.hive
         b = self.hive_body[alliance]
         pos = self.data.xpos[b]
         rot = self.data.xmat[b].reshape(3, 3)
@@ -699,7 +709,6 @@ class MjMatch:
         """
         from biobuzz_sim.physics.nav import pure_pursuit, smooth_path
 
-        cfg = self.cfg
         nav_cfg = self.our_cfg
         for r in self.robots.values():
             if r.cooldown > 0:
@@ -711,8 +720,6 @@ class MjMatch:
             alliance = r.alliance
             up_idx = self.up_cell_index(alliance)
             cell_c = self._cell_world_centers(alliance)[up_idx]
-            hive_pos = self.data.xpos[self.hive_body[alliance]]
-            outward_y = 1.0 if cell_c[1] >= hive_pos[1] else -1.0
             full = len(r.carried) >= nav_cfg.control_limit
             stance = self._pick_stance(alliance, cell_c)
             # 同方只有一台去站位（否则两台挤在同一处、底盘压在对方轮子上）
@@ -969,13 +976,6 @@ class MjMatch:
             self._update_hive_tipping(alliance, dt)
         mujoco.mj_step(self.model, self.data)
         self.time += dt
-        for alliance in ("red", "blue"):
-            a = self._hive_angle(alliance)
-            self._angle_accum[alliance] += a - self._angle_prev[alliance]
-            self._angle_prev[alliance] = a
-            tips = int(abs(self._angle_accum[alliance]) // math.pi)
-            if tips > self._tips[alliance]:
-                self._tips[alliance] = tips
         self._volunteer_update(dt)
         if self.viewer is not None:
             self.viewer.sync()
@@ -1007,6 +1007,10 @@ class MjMatch:
                 st["state"] = "idle"
                 st["rest"] = st["end"]
                 st["cooldown"] = 1.0        # 翻完停 1 s 再允许下一次触发
+                # 计分：一次翻转 = 一次状态机完成。原来用「关节累计转角 // π」
+                # 计数，而一次翻转只有 60°（π/3），永远到不了 π → score() 永远
+                # 报 0 次翻转、0 分（实测 4 次真翻转后仍是 tips=0）。
+                self._tips[alliance] += 1
             return
 
         # idle：锁定在静止角，等待上格载荷达到阈值
@@ -1075,15 +1079,31 @@ class MjMatch:
 
 
     # -----------------------------------------------------------------
+    def _geom_ids_by_prefix(self, *prefixes: str) -> set:
+        """按名字前缀收集 geom id（轮子由轮毂 + N 个滚子组成，不是一个 geom）。"""
+        out = set()
+        for g in range(self.model.ngeom):
+            name = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_GEOM, g)
+            if name and name.startswith(prefixes):
+                out.add(g)
+        return out
+
     def wheel_contacts(self, key: str) -> int:
-        """指定机器人有几个轮子接触地面。"""
-        rob = self.robots[key]
+        """指定机器人有几个轮子接触地面。
+
+        原来的写法找 `wheel_{key}{wi}_drive`，而 `_wheel_xml` 生成的 geom 叫
+        `{key}{wi}_hub` / `roll_{key}{wi}_{i}_g` —— 名字对不上，函数永远返回 0。
+        """
+        if key not in self.robots:
+            raise KeyError(f"没有这台机器人：{key}")
         n = 0
         for wi in range(4):
-            g = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, f"wheel_{key}{wi}_drive")
+            ids = self._geom_ids_by_prefix(f"{key}{wi}_hub", f"roll_{key}{wi}_")
+            if not ids:
+                continue
             for i in range(self.data.ncon):
                 c = self.data.contact[i]
-                if (c.geom1 == g or c.geom2 == g) and c.dist > -0.02:
+                if (c.geom1 in ids or c.geom2 in ids) and c.dist > -0.02:
                     n += 1
                     break
         return n
@@ -1092,7 +1112,6 @@ class MjMatch:
     def run(self, seconds: float = 30.0, verbose: bool = False) -> None:
         dt = float(self.model.opt.timestep)
         n = int(seconds / dt)
-        sub = 12
         for i in range(n):
             self.step(dt)
             if verbose and i % (240 * 5) == 0:
