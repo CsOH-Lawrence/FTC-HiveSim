@@ -314,7 +314,7 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
            #   · 车-球不碰撞（球只和轮子碰），否则球被卡在底盘下会把车顶起来，
            #     四轮变一轮着地、力控完全推不动（实测就是这个死锁）；
            #   · 车-地面/围墙照常（墙和地面 contype=1）。
-           'contype="16" conaffinity="1"/>']
+           'contype="16" conaffinity="17"/>']
     wheels = []
     act = []
     wx = hx * 0.86
@@ -355,7 +355,7 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
                    # 否则球会被压在某个轮子下面把车顶起来，四轮变一轮着地、
                    # 轮子空转，整场卡死（实测）。吸球本身是运动学吸附，不需要刚体接触。
                    'friction="0.8 0.05 0.002" rgba="0.1 0.1 0.1 1" '
-                   'contype="16" conaffinity="1"/>')
+                   'contype="16" conaffinity="17"/>')
         sign = -1.0 if sy < 0 else 1.0
         for ri in range(8):
             th = 2 * math.pi * ri / 8
