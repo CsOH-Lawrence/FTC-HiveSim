@@ -1,0 +1,76 @@
+# BIOBUZZ 物理层全局参数（全部可配置）
+# 单位：长度用英寸（in），代码内自动转米；质量 kg；时间 s。
+
+element:
+  pollen_radius_in: 2.8
+  nectar_radius_in: 3.6
+  pollen_mass_kg: 0.0249     # AndyMark am-5851: 0.055 lb = 24.9 g（官方产品页）
+  nectar_mass_kg: 0.0413     # AndyMark am-5852: 0.091 lb = 41.3 g
+  friction: 0.18             # 光滑塑料球（PE/EVA）在 HIPS/地砖上的真实摩擦
+  restitution: 0.0
+  rolling_friction: 0.01
+
+hive:
+  hive_x_in: 12.75           # STEP 实测：HIVE 中心 x = ±0.324 m = ±12.75 in
+  cell_offset_y_in: 14.72      # 两 CELL 沿 ±y（mesh 世界聚类实测 Δy=0.61）
+  cell_offset_z_in: 0.0        # 机体 z 方向无偏移
+  # CELL 是**六棱柱**（CAD 实测外壳 0.584(y) × 0.506(z) = 正六边形 2R : √3R）
+  cell_radius_in: 11.10      # 内腔六边形外接圆半径 R ≈ 0.282 m
+  cell_depth_in: 20.90      # 棱柱深度（沿 x），与 CAD 包围盒一致
+  cell_size_in: [20.9, 23.0, 19.9]  # 外壳包围盒（仅用于核对） # CELL 内腔 深(x)×宽(y)×高(z)
+  pivot_height_in: 46.93      # CAD 实测枢轴高度 1.192 m      # STEP：两 CELL 中心 z 均值 ≈ 1.17 m = 46 in
+  tip_threshold_pollen: 8    # 官方场务标定要求：第 8 个 POLLEN 才翻（用于断言/显示）
+  # ---- 真实物理翻转（质心在枢轴上方 + 两端硬限位，翻转由接触力驱动）----
+  mass_kg: 4.0               # 两 CELL 总质量（含篮体/筋板）
+  overcenter_stiffness_n_m: 0.60  # 过中心回位弹簧刚度
+  hold_torque_n_m: 1.05
+  stiction_n_m: 9.0        # 稳定位保持力矩（挡块+阻尼器锁死）     # 阻尼器静摩擦（标定量：3 花蜜 + 8 花粉才推得动）
+  kinetic_torque_n_m: 0.15  # 动摩擦
+  mj_com_height_in: 0.9055   # 23 mm：按力臂反推（174 g 不翻 / 199 g 翻）
+  ballast_mass_kg: 1.00      # 配重垫片质量（官方用垫片把 HIVE 调平衡/调阈值）
+  ballast_height_in: 5.90    # 配重距枢轴高度 ≈0.15 m
+  stop_angle_deg: 30.0         # 静置角（CAD 实测）
+  joint_limit_force_n_m: 400 # 限位刚度
+  angular_damping: 3.0   # 拟合值：真机有阻尼器，空载也不会来回猛摆      # 小粘性阻尼
+  # ---- 阻尼器（直线 tendon，连框架与 HIVE；±30° 硬限位由框架挡块承担）----
+  damper_stiffness: 150.0   # N/m：端点缓冲弹簧，翻转中段基本不干预
+  damper_damping: 4.0       # N·s/m：端点轻微缓冲，不阻尼全程翻转
+  damper_springlength: 0.2055  # m：自由长度（≈静置角时的长度）
+  cell_voxel_z_shift_m: -0.036  # 实测碰撞底面比视觉底面高 29.7 mm，下移对齐
+  cell_collision_inset_in: 0.0   # 先用 0；内腔真实轮廓见 cell_profile.json（半径 0.10-0.25，不是 0.282）
+  cell_wall_thickness_in: 0.4
+  frame_corner_x_in: 24.73   # 框架立柱 x（49.46/2）
+  frame_corner_y_in: 19.475  # 框架立柱 y（38.95/2）
+  frame_post_half_in: [1.0, 1.0, 21.975]
+  frame_crossbar_z_in: 41.5  # STEP：A 型框架顶梁 z ≈ 1.05 m = 41.5 in
+  bearing_z_in: 43.95        # 手册 9.6.1：两铰链销轴轴线在 TILES 上方 43.95 in = 1.1163 m
+
+flower:
+  interior_in: [4, 4]        # 花内腔 宽×深
+  floor_height_in: 8.0       # 花底（可取出球的高度）
+  opening_height_in: 21.5    # 花顶开口高度
+  max_pollen: 5              # 队伍暂定：最多 5 个 POLLEN
+  wall_thickness_in: 0.5
+
+garden:
+  size_in: [23, 2]           # 宽×深
+
+volunteer:
+  delay_min_s: 3.0           # 志愿者放回球耗时下限
+  delay_max_s: 10.0          # 上限
+  margin_in: 6.0             # 出界判定余量
+  respawn_height_in: 1.8
+
+match:
+  auto_duration_s: 30
+  transition_s: 8
+  teleop_s: 120
+  physics_dt: 0.0041666667   # 240 Hz
+  control_dt: 0.05           # 20 Hz 控制
+
+random_driver:
+  seed: 42
+  action_interval_s: 1.5
+  pickup_radius_in: 7.0
+  shoot_range_in: 34.0
+  shoot_standoff_in: 44.0    # 弹道解：格口处球高 1.22 m（格口 1.14–1.62）

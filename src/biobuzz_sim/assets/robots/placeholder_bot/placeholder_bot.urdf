@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<!--
+  BIOBUZZ 占位机器人 URDF（16in 单盒底盘）
+  后续替换为真实机器人 CAD 导出的 URDF（含连杆、轮子、发射机构）。
+  尺寸：16 in = 0.4064 m，中心在几何中心。
+-->
+<robot name="placeholder_bot">
+  <link name="base_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="7.0"/>
+      <inertia ixx="0.10" ixy="0" ixz="0" iyy="0.10" iyz="0" izz="0.10"/>
+    </inertial>
+    <visual>
+      <geometry>
+        <box size="0.4064 0.4064 0.4064"/>
+      </geometry>
+      <material name="gray">
+        <color rgba="0.6 0.6 0.6 1"/>
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <box size="0.4064 0.4064 0.4064"/>
+      </geometry>
+    </collision>
+  </link>
+</robot>

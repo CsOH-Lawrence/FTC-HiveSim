@@ -1,0 +1,695 @@
+[
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <2>/am-5862: Flower HIPS Pipe",
+  "pos": [
+   0.59411,
+   1.72827,
+   0.32395
+  ],
+  "half": [
+   0.2159,
+   0.07077,
+   0.0708
+  ],
+  "quat": [
+   -0.5901,
+   -0.38959,
+   0.5901,
+   -0.38959
+  ],
+  "nverts": 688
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <4>/am-5862: Flower HIPS Pipe",
+  "pos": [
+   1.72827,
+   -0.59411,
+   0.32395
+  ],
+  "half": [
+   0.2159,
+   0.07077,
+   0.0708
+  ],
+  "quat": [
+   0.14178,
+   0.69275,
+   -0.14178,
+   0.69275
+  ],
+  "nverts": 688
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <3>/am-5862: Flower HIPS Pipe",
+  "pos": [
+   -1.72827,
+   0.59411,
+   0.32395
+  ],
+  "half": [
+   0.2159,
+   0.07077,
+   0.0708
+  ],
+  "quat": [
+   0.14178,
+   0.69275,
+   -0.14178,
+   0.69275
+  ],
+  "nverts": 688
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <1>/am-5862: Flower HIPS Pipe",
+  "pos": [
+   -0.59411,
+   -1.72827,
+   0.32395
+  ],
+  "half": [
+   0.2159,
+   0.07077,
+   0.0708
+  ],
+  "quat": [
+   -0.38959,
+   0.5901,
+   0.38959,
+   0.5901
+  ],
+  "nverts": 688
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <2>/am-5858: Flower Layer B",
+  "pos": [
+   0.59417,
+   1.72873,
+   0.11628
+  ],
+  "half": [
+   0.07905,
+   0.07896,
+   0.01888
+  ],
+  "quat": [
+   0.01304,
+   0.904,
+   -0.42729,
+   0.00604
+  ],
+  "nverts": 18156
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <4>/am-5858: Flower Layer B",
+  "pos": [
+   1.72873,
+   -0.59417,
+   0.11628
+  ],
+  "half": [
+   0.07905,
+   0.07896,
+   0.01888
+  ],
+  "quat": [
+   0.94136,
+   0.00495,
+   0.01349,
+   0.33709
+  ],
+  "nverts": 18156
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <3>/am-5858: Flower Layer B",
+  "pos": [
+   -1.72873,
+   0.59417,
+   0.11628
+  ],
+  "half": [
+   0.07905,
+   0.07896,
+   0.01888
+  ],
+  "quat": [
+   0.00495,
+   0.94136,
+   0.33709,
+   0.01349
+  ],
+  "nverts": 18156
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <1>/am-5858: Flower Layer B",
+  "pos": [
+   -0.59417,
+   -1.72873,
+   0.11628
+  ],
+  "half": [
+   0.07905,
+   0.07896,
+   0.01888
+  ],
+  "quat": [
+   -0.01304,
+   0.904,
+   -0.42729,
+   -0.00604
+  ],
+  "nverts": 18156
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <2>/am-5857: Flower Layer C",
+  "pos": [
+   0.59419,
+   1.7284,
+   0.52906
+  ],
+  "half": [
+   0.07521,
+   0.06152,
+   0.01528
+  ],
+  "quat": [
+   0.00087,
+   -0.00674,
+   0.99996,
+   0.00502
+  ],
+  "nverts": 18305
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <4>/am-5857: Flower Layer C",
+  "pos": [
+   1.7284,
+   -0.59419,
+   0.52906
+  ],
+  "half": [
+   0.07521,
+   0.06152,
+   0.01528
+  ],
+  "quat": [
+   0.71184,
+   0.00293,
+   -0.00417,
+   -0.70232
+  ],
+  "nverts": 18305
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <3>/am-5857: Flower Layer C",
+  "pos": [
+   -1.7284,
+   0.59419,
+   0.52906
+  ],
+  "half": [
+   0.07521,
+   0.06152,
+   0.01528
+  ],
+  "quat": [
+   0.71184,
+   -0.00293,
+   0.00417,
+   -0.70232
+  ],
+  "nverts": 18305
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <1>/am-5857: Flower Layer C",
+  "pos": [
+   -0.59419,
+   -1.7284,
+   0.52906
+  ],
+  "half": [
+   0.07521,
+   0.06152,
+   0.01528
+  ],
+  "quat": [
+   -0.00087,
+   -0.00674,
+   0.99996,
+   -0.00502
+  ],
+  "nverts": 18305
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <2>/am-5859: Flower Layer X",
+  "pos": [
+   0.59417,
+   1.72878,
+   0.00371
+  ],
+  "half": [
+   0.07549,
+   0.06307,
+   0.00827
+  ],
+  "quat": [
+   0.0002,
+   -0.01669,
+   0.99956,
+   0.02455
+  ],
+  "nverts": 6460
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <4>/am-5859: Flower Layer X",
+  "pos": [
+   1.72878,
+   -0.59417,
+   0.00371
+  ],
+  "half": [
+   0.07549,
+   0.06307,
+   0.00827
+  ],
+  "quat": [
+   0.7186,
+   0.01722,
+   -0.0175,
+   -0.695
+  ],
+  "nverts": 6460
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <3>/am-5859: Flower Layer X",
+  "pos": [
+   -1.72878,
+   0.59417,
+   0.00371
+  ],
+  "half": [
+   0.07549,
+   0.06307,
+   0.00827
+  ],
+  "quat": [
+   0.7186,
+   -0.01722,
+   0.0175,
+   -0.695
+  ],
+  "nverts": 6460
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <1>/am-5859: Flower Layer X",
+  "pos": [
+   -0.59417,
+   -1.72878,
+   0.00371
+  ],
+  "half": [
+   0.07549,
+   0.06307,
+   0.00827
+  ],
+  "quat": [
+   -0.0002,
+   -0.01669,
+   0.99956,
+   -0.02455
+  ],
+  "nverts": 6460
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <2>/am-5861: Flower Under Field Bracket",
+  "pos": [
+   0.59417,
+   1.78994,
+   -0.00525
+  ],
+  "half": [
+   0.0762,
+   0.03182,
+   0.00954
+  ],
+  "quat": [
+   0.0,
+   -1e-05,
+   0.23205,
+   0.9727
+  ],
+  "nverts": 1056
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <4>/am-5861: Flower Under Field Bracket",
+  "pos": [
+   1.78994,
+   -0.59417,
+   -0.00525
+  ],
+  "half": [
+   0.0762,
+   0.03182,
+   0.00954
+  ],
+  "quat": [
+   -0.68781,
+   0.16409,
+   -0.16408,
+   0.68781
+  ],
+  "nverts": 1056
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <3>/am-5861: Flower Under Field Bracket",
+  "pos": [
+   -1.78994,
+   0.59417,
+   -0.00525
+  ],
+  "half": [
+   0.0762,
+   0.03182,
+   0.00954
+  ],
+  "quat": [
+   0.16408,
+   0.68781,
+   0.68781,
+   0.16409
+  ],
+  "nverts": 1056
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <1>/am-5861: Flower Under Field Bracket",
+  "pos": [
+   -0.59417,
+   -1.78994,
+   -0.00525
+  ],
+  "half": [
+   0.0762,
+   0.03182,
+   0.00954
+  ],
+  "quat": [
+   -1e-05,
+   0.0,
+   0.9727,
+   0.23205
+  ],
+  "nverts": 1056
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <2>/am-5860: Flower Field Bracket",
+  "pos": [
+   0.59422,
+   1.788,
+   0.29554
+  ],
+  "half": [
+   0.08473,
+   0.03605,
+   0.00698
+  ],
+  "quat": [
+   -0.00023,
+   0.00453,
+   0.99961,
+   0.02747
+  ],
+  "nverts": 5352
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <4>/am-5860: Flower Field Bracket",
+  "pos": [
+   1.788,
+   -0.59422,
+   0.29554
+  ],
+  "half": [
+   0.08473,
+   0.03605,
+   0.00698
+  ],
+  "quat": [
+   -0.70363,
+   -0.01959,
+   0.01927,
+   0.71004
+  ],
+  "nverts": 5352
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <3>/am-5860: Flower Field Bracket",
+  "pos": [
+   -1.788,
+   0.59422,
+   0.29554
+  ],
+  "half": [
+   0.08473,
+   0.03605,
+   0.00698
+  ],
+  "quat": [
+   -0.01927,
+   0.71004,
+   0.70363,
+   -0.01959
+  ],
+  "nverts": 5352
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <1>/am-5860: Flower Field Bracket",
+  "pos": [
+   -0.59422,
+   -1.788,
+   0.29554
+  ],
+  "half": [
+   0.08473,
+   0.03605,
+   0.00698
+  ],
+  "quat": [
+   0.00023,
+   0.00453,
+   0.99961,
+   -0.02747
+  ],
+  "nverts": 5352
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <2>/am-5884: Flower Backstop",
+  "pos": [
+   0.59422,
+   1.76332,
+   0.57224
+  ],
+  "half": [
+   0.0692,
+   0.02574,
+   0.00318
+  ],
+  "quat": [
+   4e-05,
+   0.0014,
+   1.0,
+   0.00012
+  ],
+  "nverts": 36904
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <4>/am-5884: Flower Backstop",
+  "pos": [
+   1.76332,
+   -0.59422,
+   0.57224
+  ],
+  "half": [
+   0.0692,
+   0.02574,
+   0.00318
+  ],
+  "quat": [
+   5e-05,
+   -0.70612,
+   0.7081,
+   -0.00011
+  ],
+  "nverts": 36904
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <3>/am-5884: Flower Backstop",
+  "pos": [
+   -1.76332,
+   0.59422,
+   0.57224
+  ],
+  "half": [
+   0.0692,
+   0.02574,
+   0.00318
+  ],
+  "quat": [
+   -5e-05,
+   -0.70612,
+   0.7081,
+   0.00011
+  ],
+  "nverts": 36904
+ },
+ {
+  "cat": "flowers",
+  "name": "am-5850 BIOBUZZ/am-5855: Flower Assembly <1>/am-5884: Flower Backstop",
+  "pos": [
+   -0.59422,
+   -1.76332,
+   0.57224
+  ],
+  "half": [
+   0.0692,
+   0.02574,
+   0.00318
+  ],
+  "quat": [
+   -4e-05,
+   0.0014,
+   1.0,
+   -0.00012
+  ],
+  "nverts": 36904
+ },
+ {
+  "cat": "frame",
+  "name": "am-5850 BIOBUZZ/am-5854: Frame <1>/am-5877: ACM Panel",
+  "pos": [
+   0.00019,
+   -0.0,
+   0.94098
+  ],
+  "half": [
+   0.38303,
+   0.1088,
+   0.07554
+  ],
+  "quat": [
+   0.0,
+   1e-05,
+   1.0,
+   0.0
+  ],
+  "nverts": 944
+ },
+ {
+  "cat": "frame",
+  "name": "am-5850 BIOBUZZ/am-5854: Frame <1>/am-5883: Panel Sticker",
+  "pos": [
+   0.00019,
+   -0.0,
+   0.94164
+  ],
+  "half": [
+   0.38303,
+   0.10904,
+   0.07498
+  ],
+  "quat": [
+   0.0,
+   1e-05,
+   1.0,
+   0.0
+  ],
+  "nverts": 944
+ },
+ {
+  "cat": "frame",
+  "name": "am-5850 BIOBUZZ/am-5854: Frame <1>/am-5874: A-Frame Top Corner",
+  "pos": [
+   0.00019,
+   -0.0,
+   1.06306
+  ],
+  "half": [
+   0.34925,
+   0.06011,
+   0.03878
+  ],
+  "quat": [
+   2e-05,
+   2e-05,
+   0.70711,
+   0.70711
+  ],
+  "nverts": 107668
+ },
+ {
+  "cat": "frame",
+  "name": "am-5850 BIOBUZZ/am-5854: Frame <1>/am-5863: Axle Holder",
+  "pos": [
+   0.00019,
+   -0.0,
+   1.09312
+  ],
+  "half": [
+   0.30769,
+   0.03236,
+   0.01669
+  ],
+  "quat": [
+   0.0,
+   0.0,
+   0.70711,
+   0.70711
+  ],
+  "nverts": 23446
+ },
+ {
+  "cat": "frame",
+  "name": "am-5850 BIOBUZZ/am-5854: Frame <1>/am-5875: A-Frame Top Bar",
+  "pos": [
+   0.00019,
+   0.0,
+   1.05282
+  ],
+  "half": [
+   0.3048,
+   0.0127,
+   0.0127
+  ],
+  "quat": [
+   -0.70711,
+   0.70711,
+   0.0,
+   0.0
+  ],
+  "nverts": 736
+ }
+]

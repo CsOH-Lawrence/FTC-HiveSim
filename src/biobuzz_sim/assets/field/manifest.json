@@ -1,0 +1,225 @@
+{
+ "meshes": [
+  {
+   "component": "blue_hive",
+   "color": [
+    0.0,
+    0.0,
+    1.0,
+    1.0
+   ],
+   "obj": "step/blue_hive__r0.000_g0.000_b1.000.obj",
+   "triangles": 385768
+  },
+  {
+   "component": "blue_hive",
+   "color": [
+    0.902,
+    0.902,
+    0.902,
+    1.0
+   ],
+   "obj": "step/blue_hive__r0.902_g0.902_b0.902.obj",
+   "triangles": 19816
+  },
+  {
+   "component": "blue_hive",
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "obj": "step/blue_hive__r1.000_g1.000_b1.000.obj",
+   "triangles": 568
+  },
+  {
+   "component": "flowers",
+   "color": [
+    0.188,
+    0.188,
+    0.188,
+    1.0
+   ],
+   "obj": "step/flowers__r0.188_g0.188_b0.188.obj",
+   "triangles": 207856
+  },
+  {
+   "component": "flowers",
+   "color": [
+    0.373,
+    0.655,
+    0.239,
+    1.0
+   ],
+   "obj": "step/flowers__r0.373_g0.655_b0.239.obj",
+   "triangles": 3328
+  },
+  {
+   "component": "flowers",
+   "color": [
+    0.392,
+    0.11,
+    0.396,
+    1.0
+   ],
+   "obj": "step/flowers__r0.392_g0.110_b0.396.obj",
+   "triangles": 291712
+  },
+  {
+   "component": "flowers",
+   "color": [
+    0.902,
+    0.902,
+    0.902,
+    1.0
+   ],
+   "obj": "step/flowers__r0.902_g0.902_b0.902.obj",
+   "triangles": 4752
+  },
+  {
+   "component": "flowers",
+   "color": [
+    1.0,
+    0.729,
+    0.322,
+    1.0
+   ],
+   "obj": "step/flowers__r1.000_g0.729_b0.322.obj",
+   "triangles": 123904
+  },
+  {
+   "component": "frame",
+   "color": [
+    0.188,
+    0.188,
+    0.188,
+    1.0
+   ],
+   "obj": "step/frame__r0.188_g0.188_b0.188.obj",
+   "triangles": 238284
+  },
+  {
+   "component": "frame",
+   "color": [
+    0.902,
+    0.902,
+    0.902,
+    1.0
+   ],
+   "obj": "step/frame__r0.902_g0.902_b0.902.obj",
+   "triangles": 9496
+  },
+  {
+   "component": "frame",
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "obj": "step/frame__r1.000_g1.000_b1.000.obj",
+   "triangles": 1112
+  },
+  {
+   "component": "lines",
+   "color": [
+    0.0,
+    0.0,
+    1.0,
+    1.0
+   ],
+   "obj": "step/lines__r0.000_g0.000_b1.000.obj",
+   "triangles": 96
+  },
+  {
+   "component": "lines",
+   "color": [
+    1.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "obj": "step/lines__r1.000_g0.000_b0.000.obj",
+   "triangles": 96
+  },
+  {
+   "component": "perimeter",
+   "color": [
+    0.188,
+    0.188,
+    0.188,
+    1.0
+   ],
+   "obj": "step/perimeter__r0.188_g0.188_b0.188.obj",
+   "triangles": 600
+  },
+  {
+   "component": "perimeter",
+   "color": [
+    0.702,
+    0.702,
+    0.702,
+    1.0
+   ],
+   "obj": "step/perimeter__r0.702_g0.702_b0.702.obj",
+   "triangles": 2640
+  },
+  {
+   "component": "perimeter",
+   "color": [
+    0.902,
+    0.902,
+    0.902,
+    1.0
+   ],
+   "obj": "step/perimeter__r0.902_g0.902_b0.902.obj",
+   "triangles": 11008
+  },
+  {
+   "component": "red_hive",
+   "color": [
+    0.902,
+    0.902,
+    0.902,
+    1.0
+   ],
+   "obj": "step/red_hive__r0.902_g0.902_b0.902.obj",
+   "triangles": 19816
+  },
+  {
+   "component": "red_hive",
+   "color": [
+    1.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "obj": "step/red_hive__r1.000_g0.000_b0.000.obj",
+   "triangles": 385776
+  },
+  {
+   "component": "red_hive",
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "obj": "step/red_hive__r1.000_g1.000_b1.000.obj",
+   "triangles": 568
+  },
+  {
+   "component": "tiles",
+   "color": [
+    0.502,
+    0.502,
+    0.502,
+    1.0
+   ],
+   "obj": "step/tiles__r0.502_g0.502_b0.502.obj",
+   "triangles": 194544
+  }
+ ],
+ "total_triangles": 1901740
+}

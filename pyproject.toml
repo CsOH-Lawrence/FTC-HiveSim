@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "biobuzz-sim"
+version = "0.1.0"
+description = "MuJoCo simulation of the FTC 2025-26 BIOBUZZ HIVE (unofficial)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "biobuzz-sim contributors" }]
+keywords = ["ftc", "first", "biobuzz", "mujoco", "simulation", "robotics"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = [
+    "mujoco>=3.0",
+    "numpy>=1.24",
+    "PyYAML>=6.0",
+    "Pillow>=10.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[project.scripts]
+biobuzz-sim = "biobuzz_sim.gui.sandbox:run_gui"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+biobuzz_sim = [
+    "config/*.yaml",
+    "assets/field/*.json",
+    "assets/field/step/*.obj",
+    "assets/field/hive_lo/*.obj",
+    "assets/robots/placeholder_bot/*",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

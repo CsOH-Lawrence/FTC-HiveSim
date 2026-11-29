@@ -1,0 +1,70 @@
+{
+ "meshes": [
+  {
+   "component": "blue_hive",
+   "color": [
+    0.0,
+    0.0,
+    1.0,
+    1.0
+   ],
+   "obj": "blue_hive__r0.000_g0.000_b1.000.obj",
+   "triangles": 443328
+  },
+  {
+   "component": "blue_hive",
+   "color": [
+    0.902,
+    0.902,
+    0.902,
+    1.0
+   ],
+   "obj": "blue_hive__r0.902_g0.902_b0.902.obj",
+   "triangles": 20092
+  },
+  {
+   "component": "blue_hive",
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "obj": "blue_hive__r1.000_g1.000_b1.000.obj",
+   "triangles": 568
+  },
+  {
+   "component": "red_hive",
+   "color": [
+    0.902,
+    0.902,
+    0.902,
+    1.0
+   ],
+   "obj": "red_hive__r0.902_g0.902_b0.902.obj",
+   "triangles": 20092
+  },
+  {
+   "component": "red_hive",
+   "color": [
+    1.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "obj": "red_hive__r1.000_g0.000_b0.000.obj",
+   "triangles": 443344
+  },
+  {
+   "component": "red_hive",
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "obj": "red_hive__r1.000_g1.000_b1.000.obj",
+   "triangles": 568
+  }
+ ]
+}
