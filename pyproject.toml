@@ -5,18 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "biobuzz-sim"
 version = "0.1.0"
-description = "MuJoCo simulation of the FTC 2025-26 BIOBUZZ HIVE (unofficial)"
+description = "BIOBUZZ HIVE simulator (unofficial)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-authors = [{ name = "biobuzz-sim contributors" }]
-keywords = ["ftc", "first", "biobuzz", "mujoco", "simulation", "robotics"]
-classifiers = [
-    "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: MIT License",
-    "Operating System :: OS Independent",
-    "Topic :: Scientific/Engineering",
-]
 dependencies = [
     "mujoco>=3.0",
     "numpy>=1.24",
