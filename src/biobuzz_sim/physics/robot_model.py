@@ -309,11 +309,11 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
            f'      <geom name="{name}_chassis" type="box" size="{f(hx)} {f(hy)} {f(hz)}" '
            f'mass="{f(body_mass)}" friction="0.5" '
            f'rgba="{f(color[0])} {f(color[1])} {f(color[2])} {f(color[3])}" '
-           # contype=16 / conaffinity=1：
-           #   · 车-车不互撞（靠软件排斥保持距离），避免开场轮子互顶死锁；
-           #   · 车-球不碰撞（球只和轮子碰），否则球被卡在底盘下会把车顶起来，
-           #     四轮变一轮着地、力控完全推不动（实测就是这个死锁）；
-           #   · 车-地面/围墙照常（墙和地面 contype=1）。
+           # 位掩码：16 = 机器人，1 = 地面/围墙（球 4、HIVE 8 不参与）。
+           #   · 车-车互撞（16 & 17 = 16），有实体接触，不再互相穿模；
+           #   · 车-球不碰撞（16 & 7 = 0，4 & 17 = 0）：球卡在底盘下会把车顶起来，
+           #     四轮变一轮着地，实测整场死锁；吸球本来就是运动学吸附；
+           #   · 车-地面/围墙照常（1 & 17 = 1）。
            'contype="16" conaffinity="17"/>']
     wheels = []
     act = []
@@ -351,9 +351,7 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
                    'diaginertia="4e-4 2e-4 4e-4"/>')
         out.append(f'        <geom name="{wn}_drive" type="sphere" '
                    f'size="{f(wheel_r)}" '
-                   # contype=16：轮子只和地面/围墙（contype=1）碰，不与球碰撞。
-                   # 否则球会被压在某个轮子下面把车顶起来，四轮变一轮着地、
-                   # 轮子空转，整场卡死（实测）。吸球本身是运动学吸附，不需要刚体接触。
+                   # 轮子：碰地面/围墙，也碰别的车（16 & 17 = 16），不碰球。
                    'friction="0.8 0.05 0.002" rgba="0.1 0.1 0.1 1" '
                    'contype="16" conaffinity="17"/>')
         sign = -1.0 if sy < 0 else 1.0
