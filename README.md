@@ -6,8 +6,8 @@ FTC 2025-26 赛季 «BIOBUZZ» 的 HIVE 仿真程序。
 
 ## 这是什么
 
-一个能玩的 HIVE 模拟器。往朝上的格子里投花粉和花蜜，攒够了 HIVE 就会翻过去，
-翻到另一边还能继续投。
+一个能玩的 HIVE 模拟器：往朝上的格子里投花粉和花蜜，攒够载荷 HIVE 就会翻过去；
+还有一个 4 台机器人、按 TU09 规则计分的 AI 比赛模式。
 
 ![BIOBUZZ HIVE Sim 运行截图](docs/images/screenshot.png)
 
@@ -44,6 +44,8 @@ pip install mujoco numpy pyyaml pillow
 python run_match.py
 ```
 
+![AI 比赛模式](docs/images/match.png)
+
 4 台机器人（红 A/B、蓝 C/D）自己打完整一场：AUTO 30 s → 换场 8 s → TELEOP 120 s。
 按 TU09 Table 10‑2 全量计分：LEAVE / PARK / HIVE TIP / CELL 残留 / FLOWER / GARDEN，
 赛末算 RP（SWARM、POLLINATOR 1/2、胜负）。
@@ -62,6 +64,13 @@ python run_batch.py --n 20 --seed 0 --out logs/matches.jsonl
 实现细节、实测数据和设计取舍见 [docs/MATCH.md](docs/MATCH.md)。
 
 ## 历史版本
+
+### v0.2.0
+- 新增 AI 比赛模式：4 台机器人 2v2、AUTO/TELEOP 完整 158 s
+- 车-车、车-球真实碰撞；18 in 挡板 + 低底盘，球不会把车顶起来
+- TU09 Table 10‑2 全量计分 + RP：LEAVE / PARK / TIP / CELL / FLOWER / GARDEN
+- 红蓝按 180° 旋转对称校正，8 场批量胜率 50/50
+- 38 个测试；`run_match.py` / `run_batch.py` 新入口
 
 ### v0.1.0
 - 第一个能用的版本
