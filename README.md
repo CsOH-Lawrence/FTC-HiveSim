@@ -9,6 +9,8 @@ FTC 2025-26 赛季 «BIOBUZZ» 的 HIVE 仿真程序。
 一个能玩的 HIVE 模拟器。往朝上的格子里投花粉和花蜜，攒够了 HIVE 就会翻过去，
 翻到另一边还能继续投。
 
+![BIOBUZZ HIVE Sim 运行截图](docs/images/screenshot.png)
+
 ## 怎么用
 
 **Windows 下双击 `run.py`**，或者在仓库文件夹里打开命令行：
