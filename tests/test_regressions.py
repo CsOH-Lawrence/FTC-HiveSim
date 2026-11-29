@@ -26,7 +26,9 @@ def world():
 
 def _load_up_cell(world, n: int, alliance: str = "red") -> None:
     """把 n 个花粉直接摆进朝上的格子，然后跑一段时间。"""
-    world.data.qpos[world.hive_joint_q[alliance]] = math.radians(30.0)
+    # 用状态机当前的静止角（第一次 +30°，翻过之后是 -30°），
+    # 不要把 qpos 强行掰回 +30°：状态机会在下一步把它按回 rest，球等于白装。
+    world.data.qpos[world.hive_joint_q[alliance]] = world.tipping[alliance]["rest"]
     mujoco.mj_forward(world.model, world.data)
 
     up = world.up_cell_index(alliance)

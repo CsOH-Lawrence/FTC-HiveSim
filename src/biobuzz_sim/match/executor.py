@@ -1,0 +1,313 @@
+"""把策略动作变成 MuJoCo 控制量：A* 路径跟踪、吸球、解析弹道投篮。
+
+设计取舍（与方案一致）：
+  · 移动是真实物理（体坐标速度环力控 + 纯跟踪）。
+  · 吸球是"运动学吸附"：球进入 0.38 m 且车位未满 4 个就贴到车上并关闭碰撞，
+    与真机 intake 的抽象一致，也避免球在车体内产生人造互穿。
+  · 投篮是解析弹道（和沙盒 `drop()` 同一套解算），不是飞轮物理；
+    参数集中在文件顶部，Phase 4 可整体替换为真飞轮。
+"""
+from __future__ import annotations
+
+import math
+from typing import Dict, Optional, Tuple
+
+import numpy as np
+
+from biobuzz_sim.physics import cell_geometry
+from biobuzz_sim.physics.nav import pure_pursuit
+
+from .actions import Action
+
+PICKUP_R = 0.38            # m，吸球半径
+STANCE_TOL = 0.30          # m，允许开火的站位误差
+AIM_TOL_DEG = 9.0          # 朝向误差
+FIRE_INTERVAL = 0.62       # s，同联盟两车共用的出手间隔（防止格口抢球）
+SHOT_PITCH_DEG = 70.0
+SHOT_SPEED_MIN, SHOT_SPEED_MAX = 2.0, 9.0
+AIM_SIGMA_DEG = 0.8        # 出手方向散布（标定值，可按队伍命中率改）
+
+
+class RobotExecutor:
+    def __init__(self, world, key: str, rng: np.random.Generator,
+                 shot_gate: Dict[str, float]):
+        self.world = world
+        self.key = key
+        self.robot = world.robots[key]
+        self.alliance = self.robot.alliance
+        self.rng = rng
+        self.shot_gate = shot_gate
+        self.action: Action = Action()
+        self.path: list = []
+        self.goal: Optional[Tuple[float, float]] = None
+        self.replan_t = 0.0
+        self.stuck_t = 0.0
+        self.recover_t = 0.0
+        self.prog_t = 0.0
+        self.prog_pos: Optional[Tuple[float, float]] = None
+        self.slot = 0
+        self.shots = 0
+        self.pickup_accum = 0.0
+
+    # ------------------------------------------------ 接口
+    def set_action(self, action: Action) -> None:
+        if action.kind != self.action.kind or action.target != self.action.target \
+                or action.ball != self.action.ball:
+            self.path = []
+            self.goal = None
+        self.action = action
+
+    def update(self, dt: float) -> None:
+        w, r, a = self.world, self.robot, self.action
+        pos = w.data.xpos[r.body]
+        p2 = (float(pos[0]), float(pos[1]))
+        # 吸球 10 Hz 足够（240 Hz × 56 球 × 4 车会白烧 1 ms/步）
+        self.pickup_accum += dt
+        if self.pickup_accum >= 0.10:
+            self.pickup_accum = 0.0
+            self._try_pickup()
+
+        # 投篮：到站位 + 对准才出手；没到就先开过去
+        if a.kind == "shoot":
+            stance = a.target
+            if stance is not None:
+                dist = math.hypot(p2[0] - stance[0], p2[1] - stance[1])
+                err = self._aim_error()
+                if dist < STANCE_TOL:
+                    if abs(err) < math.radians(AIM_TOL_DEG):
+                        self._stop()
+                        self._maybe_fire()
+                    else:
+                        self._stop(turn=err)
+                    return
+
+        if a.kind == "hold" and a.target is not None:
+            dist = math.hypot(p2[0] - a.target[0], p2[1] - a.target[1])
+            if dist < STANCE_TOL:
+                self._stop(turn=self._aim_error())
+                return
+
+        target = self._target_xy()
+        if target is None:
+            self._stop()
+            return
+        dist = math.hypot(p2[0] - target[0], p2[1] - target[1])
+        if a.kind == "collect" and a.ball is not None:
+            if self._ball_pos(a.ball) is None:
+                self._stop()
+                return
+            if dist < 0.30:
+                self._stop()
+                return
+        elif dist < 0.22:
+            self._stop()
+            return
+        self._drive_to(target, dt)
+
+    # ------------------------------------------------ 吸球 / 投篮
+    def _try_pickup(self) -> None:
+        w, r = self.world, self.robot
+        limit = int(r.cfg.control_limit)
+        if len(r.carried) >= limit:
+            return
+        p = w.data.xpos[r.body]
+        best, bd = None, PICKUP_R ** 2
+        for bid, rec in w.elements.items():
+            if rec["carried"] or rec["disabled"]:
+                continue
+            if rec.get("no_pick_until", 0.0) > w.time:
+                continue
+            bp = w.data.xpos[bid]
+            d2 = (bp[0] - p[0]) ** 2 + (bp[1] - p[1]) ** 2
+            if d2 < bd and bp[2] < p[2] + 0.6:
+                best, bd = bid, d2
+        if best is None:
+            return
+        rec = w.elements[best]
+        rec["carried"] = True
+        rec["initial"] = False
+        r.carried.append(best)
+        w.set_ball_active(best, False)
+        w.set_ball_visible(best, False)
+
+    def _maybe_fire(self) -> bool:
+        w, r = self.world, self.robot
+        if not r.carried:
+            return False
+        if w.time < self.shot_gate[self.alliance]:
+            return False
+        if not self._fire_one():
+            return False
+        self.shot_gate[self.alliance] = w.time + FIRE_INTERVAL
+        return True
+
+    def _fire_one(self) -> bool:
+        w, r = self.world, self.robot
+        bid = r.carried.pop(0)
+        rec = w.elements[bid]
+        pos = w.data.xpos[r.body]
+        aim_point = self._aim_point()
+        horiz = aim_point[:2] - pos[:2]
+        dh = float(np.linalg.norm(horiz))
+        if dh < 1e-3:
+            r.carried.insert(0, bid)
+            return False
+        dirn = horiz / dh
+        start = np.array([pos[0] + 0.34 * dirn[0],
+                          pos[1] + 0.34 * dirn[1],
+                          0.46 + 0.03 * (self.slot % 2)])
+        h = float(aim_point[2] - start[2])
+        pitch = math.radians(SHOT_PITCH_DEG)
+        denom = dh * math.tan(pitch) - h
+        if denom <= 0.02:
+            pitch = math.radians(55.0)
+            denom = dh * math.tan(pitch) - h
+        tflight = math.sqrt(max(0.02, 2.0 * denom / 9.81))
+        speed = dh / (tflight * math.cos(pitch))
+        speed = min(max(speed, SHOT_SPEED_MIN), SHOT_SPEED_MAX)
+        ang = math.atan2(dirn[1], dirn[0]) + math.radians(
+            float(self.rng.normal(0.0, AIM_SIGMA_DEG)))
+        vel = np.array([math.cos(pitch) * speed * math.cos(ang),
+                        math.cos(pitch) * speed * math.sin(ang),
+                        math.sin(pitch) * speed])
+
+        qa = w._qpos_adr(bid)
+        va = w._qvel_adr(bid)
+        w.data.qpos[qa:qa + 3] = start
+        w.data.qpos[qa + 3:qa + 7] = [1.0, 0.0, 0.0, 0.0]
+        w.data.qvel[va:va + 6] = [float(vel[0]), float(vel[1]), float(vel[2]),
+                                 0.0, 0.0, 0.0]
+        rec["carried"] = False
+        rec["disabled"] = False
+        rec["initial"] = False
+        rec["no_pick_until"] = w.time + 1.4
+        w.set_ball_active(bid, True)
+        w.set_ball_visible(bid, True)
+        self.slot = (self.slot + 1) % 4
+        self.shots += 1
+        return True
+
+    # ------------------------------------------------ 几何
+    def _mouth_world(self) -> np.ndarray:
+        w = self.world
+        up = w.up_cell_index(self.alliance)
+        hive = w.hive_body[self.alliance]
+        rot = w.data.xmat[hive].reshape(3, 3)
+        local = np.array(cell_geometry.mouth_point_local(up))
+        return w.data.xpos[hive] + rot @ local
+
+    def _aim_point(self) -> np.ndarray:
+        """格口中心往里 5 cm、压低 4 cm —— 球以向下姿态落进格子。"""
+        w = self.world
+        up = w.up_cell_index(self.alliance)
+        hive = w.hive_body[self.alliance]
+        rot = w.data.xmat[hive].reshape(3, 3)
+        axis = rot @ np.array([0.0, float(cell_geometry.mouth_dir(up)), 0.0])
+        axis = axis / (np.linalg.norm(axis) + 1e-9)
+        return self._mouth_world() - axis * 0.05 - np.array([0.0, 0.0, 0.04])
+
+    def _aim_error(self) -> float:
+        pos = self.world.data.xpos[self.robot.body]
+        mouth = self._mouth_world()
+        ang = math.atan2(mouth[1] - pos[1], mouth[0] - pos[0])
+        err = (ang - self.world.robot_yaw(self.key) + math.pi) % (2 * math.pi) - math.pi
+        return float(err)
+
+    def _ball_pos(self, bid: int) -> Optional[np.ndarray]:
+        rec = self.world.elements.get(bid)
+        if rec is None or rec["carried"] or rec["disabled"]:
+            return None
+        return self.world.data.xpos[bid].copy()
+
+    def _target_xy(self) -> Optional[Tuple[float, float]]:
+        a = self.action
+        if a.kind in ("shoot", "hold", "goto"):
+            return a.target
+        if a.kind == "collect" and a.ball is not None:
+            p = self._ball_pos(a.ball)
+            if p is not None:
+                return (float(p[0]), float(p[1]))
+        return None
+
+    # ------------------------------------------------ 运动
+    def _drive_to(self, target: Tuple[float, float], dt: float) -> None:
+        w, r = self.world, self.robot
+        pos = w.data.xpos[r.body]
+        p2 = (float(pos[0]), float(pos[1]))
+        # 卡住恢复：倒车 0.7 s 再重新规划（球堆/墙角最常见）
+        if self.recover_t > 0.0:
+            self.recover_t -= dt
+            w._apply_mecanum(r, -0.85, 0.0, 0.0)
+            return
+        self.replan_t -= dt
+        changed = (self.goal is None
+                   or math.hypot(target[0] - self.goal[0], target[1] - self.goal[1]) > 0.25)
+        if changed or self.replan_t <= 0 or not self.path:
+            path = w.occ.astar(p2, target)
+            # 不做平滑：平滑会切角穿过 HIVE 框架/花，机器人顶住框架后反复倒车；
+            # A* 原始路径都落在空闲栅格上，纯跟踪走折线虽然慢一点，但不会卡死。
+            self.path = list(path) if path else [target]
+            self.goal = target
+            self.replan_t = 1.2
+        want = pure_pursuit(self.path, p2, lookahead=0.30)
+        if want is None:
+            self._stop()
+            return
+        wanted = np.array([want[0] - p2[0], want[1] - p2[1]])
+        dist = float(np.linalg.norm(wanted))
+        if dist < 1e-3:
+            self._stop()
+            return
+        speed = min(r.cfg.max_speed_m_s, 1.15)
+        v = wanted / dist * speed
+        # 车辆互斥（物理上车-车不互撞，靠软件保持距离）
+        for other in w.robots.values():
+            if other.key == self.key:
+                continue
+            q = w.data.xpos[other.body]
+            away = np.array([p2[0] - q[0], p2[1] - q[1]])
+            dd = float(np.linalg.norm(away))
+            if 1e-3 < dd < 0.75:
+                v = v + away / dd * (0.75 - dd) * 2.0
+        sp = float(np.linalg.norm(v))
+        if sp > 1.35:
+            v = v / sp * 1.35
+
+        # 球轮侧向没有滚动自由度：不能横移，只能"先转向、再前进"
+        yaw = w.robot_yaw(self.key)
+        heading = math.atan2(v[1], v[0])
+        err = (heading - yaw + math.pi) % (2 * math.pi) - math.pi
+        if abs(err) > 0.5:
+            w._apply_mecanum(r, 0.0, 0.0, 6.0 if err > 0 else -6.0)
+        else:
+            speed_eff = float(np.linalg.norm(v)) * max(0.0, math.cos(err))
+            w._apply_mecanum(r, speed_eff, 0.0, float(np.clip(6.0 * err, -4.0, 4.0)))
+
+        adr = w._qvel_adr(r.body)
+        spd = float(np.linalg.norm(w.data.qvel[adr:adr + 2]))
+        if spd < 0.05:
+            self.stuck_t += dt
+        else:
+            self.stuck_t = 0.0
+        # 速度可能被轮子空转骗过，再按"1 s 内实际位移"判一次
+        self.prog_t += dt
+        if self.prog_pos is None:
+            self.prog_pos = p2
+        elif self.prog_t >= 1.0:
+            moved = math.hypot(p2[0] - self.prog_pos[0], p2[1] - self.prog_pos[1])
+            if moved < 0.10:
+                self.stuck_t = max(self.stuck_t, 1.0)
+            self.prog_pos = p2
+            self.prog_t = 0.0
+        if self.stuck_t > 0.8:
+            self.recover_t = 0.7
+            self.path = []
+            self.goal = None
+            self.replan_t = 0.0
+            self.stuck_t = 0.0
+            self.prog_pos = None
+            self.prog_t = 0.0
+
+    def _stop(self, turn: float = 0.0) -> None:
+        wz = float(np.clip(8.0 * turn, -6.0, 6.0))
+        self.world._apply_mecanum(self.robot, 0.0, 0.0, wz)

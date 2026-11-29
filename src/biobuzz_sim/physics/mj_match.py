@@ -38,12 +38,11 @@ WALL_HEIGHT_M = 0.2946
 WALL_THICK_M = 0.02
 
 # HIVE 几何（与 PyBullet 版一致）
-# 起始位置必须让机器人完全在场内（场地半宽 70.6 in，机体半宽 8 in）
-# 起始位置必须落在**占用地图的空闲区**：原来的 (±60,-50) 落在花的膨胀区里，
-# 机器人出生就被卡住（这是整场跑不动的根因）。
+# 起始位置：两车沿 y 错开 0.86 m，靠在各自联盟区一侧
+# （旧坐标 (−47,−35)/(−24,−47) 两车只隔 0.67 m，轮子会互顶；且 B 会被出生点校验推到场地中央）
 ROBOT_START_IN = {
-    "red": [(-47.0, -35.0), (-24.0, -47.0)],
-    "blue": [(47.0, -35.0), (24.0, -47.0)],
+    "red": [(-49.0, -17.0), (-49.0, -51.0)],
+    "blue": [(49.0, -17.0), (49.0, -51.0)],
 }
 
 
@@ -96,7 +95,8 @@ class MjMatch:
                  our_cfg: Optional[RobotModelConfig] = None,
                  seed: int | None = None, use_gui: bool = False,
                  visuals: bool = True, field_collision: bool = True,
-                 detailed_robot: bool = False):
+                 detailed_robot: bool = False,
+                 with_robots: bool = False):
         self.cfg = cfg or load_physics_config()
         self.our_cfg = our_cfg or load_robot_config(
             Path(__file__).resolve().parent.parent / "assets" / "robots" /
@@ -107,6 +107,10 @@ class MjMatch:
         self.visuals = visuals
         self.field_collision = field_collision
         self.detailed_robot = detailed_robot
+        # 比赛模式：4 台机器人进世界，由外部控制器驱动（沙盒模式为 False，行为与 v0.1.0 一致）
+        self.with_robots = bool(with_robots)
+        self.controller = None
+        self._robot_meta: Dict[str, dict] = {}
         self.model: Optional[mujoco.MjModel] = None
         self.data: Optional[mujoco.MjData] = None
         self.elements: Dict[int, dict] = {}
@@ -137,6 +141,10 @@ class MjMatch:
         self._wait_spot: Dict[str, Tuple[float, float]] = {}
         self._ball_geoms: Dict[int, List[int]] = {}
         self._ball_rgba: Dict[int, list] = {}
+        # free joint 地址缓存：每帧按 body 查 qpos/qvel 地址，线性扫描会吃掉一半帧时间
+        self._qadr: Dict[int, int] = {}
+        self._vadr: Dict[int, int] = {}
+        self._volunteer_t = 0.0
         self.time = 0.0
         self.viewer = None
 
@@ -203,6 +211,10 @@ class MjMatch:
             opath = adir / "collision_parts.json"
             if vpath.is_file():
                 for e in json.loads(vpath.read_text(encoding="utf-8")):
+                    if e.get("cat") == "perimeter":
+                        # 体素里的 perimeter 坐标是错位的「幽灵墙」（穿过场地中央），
+                        # 真正的围墙由下面四面墙承担，直接跳过。
+                        continue
                     px, py, pz = e["pos"]
                     hx, hy, hz = e["half"]
                     parts.append(
@@ -264,19 +276,9 @@ class MjMatch:
                     parts.append(vis)
             parts.append("    </body>")
 
-        # 机器人（暂时移除，仅保留场地和 HIVE）
-        # from biobuzz_sim.physics.robot_model import build_robot, build_simple_robot
-        # for key, alliance, idx_ in (("A", "red", 0), ("B", "red", 1),
-        #                             ("C", "blue", 0), ("D", "blue", 1)):
-        #     x_in, y_in = ROBOT_START_IN[alliance][idx_]
-        #     if self.detailed_robot:
-        #         rb = build_robot(key, f"robot_{key}", x_in * INCH, y_in * INCH,
-        #                          yaw_deg=0.0, fmt=_f)
-        #     else:
-        #         rb = build_simple_robot(key, f"robot_{key}",
-        #                                 x_in * INCH, y_in * INCH, fmt=_f)
-        #     parts.append(rb.xml)
-        #     self._robot_mass = rb.mass
+        # 机器人（比赛模式）：A/B 红，C/D 蓝，简化底盘（已实测最稳）
+        if self.with_robots:
+            parts.append(self._robots_xml())
 
         # 球（初始布局：花内 pollen / garden / preload / CELL nectar / AREA nectar）
         ball_specs = self._initial_balls(pr, nr, pm, nm)
@@ -293,11 +295,18 @@ class MjMatch:
             parts.append("    </body>")
         parts.append("  </worldbody>")
         parts.append("  <actuator>")
+        if self.with_robots:
+            parts.append(self._robots_actuator_xml())
         parts.append("  </actuator>")
         parts.append("</mujoco>")
         xml = "\n".join(header + asset_parts + parts)
         self.model = mujoco.MjModel.from_xml_string(xml)
         self.data = mujoco.MjData(self.model)
+        for j in range(self.model.njnt):
+            if self.model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE:
+                b = int(self.model.jnt_bodyid[j])
+                self._qadr[b] = int(self.model.jnt_qposadr[j])
+                self._vadr[b] = int(self.model.jnt_dofadr[j])
 
         # 索引与初始关节角
         for alliance in ("red", "blue"):
@@ -307,10 +316,12 @@ class MjMatch:
             self.hive_joint_q[alliance] = int(self.model.jnt_qposadr[jid])
             self.data.qpos[self.hive_joint_q[alliance]] = stop
 
-        # 机器人暂时移除（用户要求先专注 HIVE/球/场地）
-        for key, alliance, idx in (("A", "red", 0), ("B", "red", 1),
-                                   ("C", "blue", 0), ("D", "blue", 1)):
-            self._preload_idx.pop(key, None)
+        if self.with_robots:
+            self._index_robots()
+
+        # 沙盒模式没有机器人：preload 视作场上散球（与 v0.1.0 行为一致）
+        if not self.with_robots:
+            self._preload_idx.clear()
 
         for i, (kind, pos, radius, mass) in enumerate(ball_specs):
             bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f"ball{i}")
@@ -335,21 +346,47 @@ class MjMatch:
         mujoco.mj_forward(self.model, self.data)
 
         # 出生点净化：把落在机器人脚下的散球挪开（否则会把机器人顶歪、只有 1 轮着地）
+        # 4 车开局会挪十几颗球，落点必须互相错开，否则随机种子一变就初始穿模
+        # （P0 自检会直接 raise，batch 的 seed=0 就是这么炸的）。
+        moved: List[np.ndarray] = []
         for key, rob in self.robots.items():
             rp = self.data.xpos[rob.body]
             for bid, rec in self.elements.items():
                 if rec["carried"] or rec["disabled"]:
                     continue
                 bp = self.data.xpos[bid]
-                if float(np.linalg.norm(bp[:2] - rp[:2])) < 0.60:
-                    qa = self._qpos_adr(bid)
-                    va = self._qvel_adr(bid)
+                if float(np.linalg.norm(bp[:2] - rp[:2])) >= 0.60:
+                    continue
+                qa = self._qpos_adr(bid)
+                va = self._qvel_adr(bid)
+                rad_b = self._ball_radius(bid)
+                cand = None
+                for _try in range(40):
                     ang = float(self.rng.uniform(0, 2 * math.pi))
                     rad = float(self.rng.uniform(0.75, 1.35))
-                    self.data.qpos[qa:qa + 3] = [rp[0] + rad * math.cos(ang),
-                                                  rp[1] + rad * math.sin(ang), 0.12]
-                    self.data.qpos[qa + 3:qa + 7] = [1.0, 0.0, 0.0, 0.0]
-                    self.data.qvel[va:va + 6] = 0.0
+                    c = np.array([rp[0] + rad * math.cos(ang),
+                                  rp[1] + rad * math.sin(ang), 0.12])
+                    if any(float(np.linalg.norm(c[:2] - m[:2])) < 0.10 for m in moved):
+                        continue
+                    bad = False
+                    for obid, orec in self.elements.items():
+                        if obid == bid or orec["carried"] or orec["disabled"]:
+                            continue
+                        op = self.data.xpos[obid]
+                        if op[2] > 0.25:
+                            continue
+                        if float(np.linalg.norm(c[:2] - op[:2])) < rad_b + self._ball_radius(obid) + 0.002:
+                            bad = True
+                            break
+                    if not bad:
+                        cand = c
+                        break
+                if cand is None:
+                    cand = np.array([rp[0] + 0.9, rp[1] + 0.9, 0.12])
+                self.data.qpos[qa:qa + 3] = cand
+                self.data.qpos[qa + 3:qa + 7] = [1.0, 0.0, 0.0, 0.0]
+                self.data.qvel[va:va + 6] = 0.0
+                moved.append(cand)
 
         # 导航：从 CAD 碰撞零件离线建占用地图（真机也是"已知场地"）
         from biobuzz_sim.physics.nav import NavState, OccupancyMap
@@ -365,6 +402,9 @@ class MjMatch:
             self.occ.blocked[:, :6] = self.occ.blocked[:, -6:] = True
         for rob in self.robots.values():
             rob.nav = NavState()
+
+        if self.with_robots:
+            self._validate_spawns()
 
         mujoco.mj_forward(self.model, self.data)
 
@@ -440,6 +480,103 @@ class MjMatch:
                 'friction="0.5" rgba="0 0 0 0" group="3" contype="8" conaffinity="4"/>'
             )
         return "\n".join(out)
+
+    # -----------------------------------------------------------------
+    # 比赛模式的机器人装配（沙盒模式不会走到这里）
+    # -----------------------------------------------------------------
+    ROBOT_LAYOUT = (("A", "red", 0), ("B", "red", 1),
+                    ("C", "blue", 0), ("D", "blue", 1))
+
+    def _robots_xml(self) -> str:
+        """4 台简化底盘的 MJCF（不含 actuator 段）。"""
+        from biobuzz_sim.physics.robot_model import build_simple_robot
+
+        out: List[str] = []
+        for key, alliance, idx in self.ROBOT_LAYOUT:
+            x_in, y_in = ROBOT_START_IN[alliance][idx]
+            color = ((0.86, 0.16, 0.16, 1.0) if alliance == "red"
+                     else (0.14, 0.36, 0.92, 1.0))
+            rb = build_simple_robot(key, f"robot_{key}", x_in * INCH,
+                                    y_in * INCH, fmt=_f, color=color)
+            out.append(rb.xml)
+            self._robot_meta[key] = {"alliance": alliance,
+                                     "start": (x_in * INCH, y_in * INCH)}
+        return chr(10).join(out)
+
+    def _robots_actuator_xml(self) -> str:
+        from biobuzz_sim.physics.robot_model import actuator_xml
+
+        return chr(10).join(actuator_xml(k, fmt=_f, simple=True)
+                            for k, _, _ in self.ROBOT_LAYOUT)
+
+    def _index_robots(self) -> None:
+        """把 robot_* body / 执行器索引进 `self.robots`（每车一份能力参数）。"""
+        from dataclasses import replace
+
+        for key, alliance, _idx in self.ROBOT_LAYOUT:
+            bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY,
+                                    f"robot_{key}")
+            if bid < 0:
+                raise RuntimeError(f"机器人 body robot_{key} 不存在")
+            meta = self._robot_meta[key]
+            color = ((0.86, 0.16, 0.16, 1.0) if alliance == "red"
+                     else (0.14, 0.36, 0.92, 1.0))
+            cfg = replace(self.our_cfg, name=f"robot_{key}", mass_kg=10.5,
+                          max_speed_m_s=1.55, max_accel_m_s2=2.6, color=color)
+            rob = MjRobot(key=key, alliance=alliance, body=bid, cfg=cfg,
+                          start_xy=tuple(meta["start"]))
+            for wi in range(4):
+                aid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR,
+                                        f"m_{key}{wi}")
+                if aid >= 0:
+                    rob.actuators.append(aid)
+            for i in range(2):
+                aid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR,
+                                        f"m_{key}_launch{i}")
+                if aid >= 0:
+                    rob.launch_act.append(aid)
+            rob.launcher_body = mujoco.mj_name2id(
+                self.model, mujoco.mjtObj.mjOBJ_BODY, f"launcher_{key}")
+            # 飞轮常转（视觉）：解析弹道发射不依赖它，但转起来更像真机
+            rob.launch_vel = 120.0
+            self.robots[key] = rob
+
+    def _validate_spawns(self) -> None:
+        """出生点校验：落在障碍里就挪到最近空位，并保证两车不重叠。"""
+        if self.occ is None:
+            return
+        used: List[Tuple[float, float]] = []
+        offsets = [(0.0, 0.0), (0.85, 0.0), (-0.85, 0.0), (0.0, 0.85),
+                   (0.0, -0.85), (0.55, 0.55), (0.55, -0.55),
+                   (-0.55, 0.55), (-0.55, -0.55), (1.1, 0.0), (-1.1, 0.0)]
+        for key, rob in self.robots.items():
+            qa = self._qpos_adr(rob.body)
+            x0, y0 = float(self.data.qpos[qa]), float(self.data.qpos[qa + 1])
+            best = None
+            for dx, dy in offsets:
+                x, y = x0 + dx, y0 + dy
+                if not self.occ.free(x, y):
+                    continue
+                if any(math.hypot(x - ux, y - uy) < 0.85 for ux, uy in used):
+                    continue
+                best = (x, y)
+                break
+            if best is None:
+                nf = self.occ.nearest_free(x0, y0, max_r=2.0)
+                best = nf or (x0, y0)
+            x, y = best
+            self.data.qpos[qa] = x
+            self.data.qpos[qa + 1] = y
+            self.data.qvel[self._qvel_adr(rob.body):self._qvel_adr(rob.body) + 6] = 0.0
+            rob.start_xy = (x, y)
+            used.append((x, y))
+
+    def robot_pos(self, key: str) -> np.ndarray:
+        """机器人世界坐标（比赛层用；沙盒模式没有机器人会 KeyError）。"""
+        return self.data.xpos[self.robots[key].body].copy()
+
+    def robot_yaw(self, key: str) -> float:
+        return self._yaw(self.robots[key].body)
 
     # -----------------------------------------------------------------
     def _wheel_xml(self, key: str, wi: int, pos, mirror: bool, rw: float) -> str:
@@ -639,35 +776,28 @@ class MjMatch:
         return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
 
     def _apply_mecanum(self, r: MjRobot, vx: float, vy: float, wz: float) -> None:
-        """底盘驱动：体坐标速度环力控（轮子保留为视觉/被动滚动件）。
+        """底盘驱动：轮速伺服（沿机身 x）+ 偏航力矩。
 
-        球轮是各向同性接触，用四轮配方会产生互相抵消的轮速（实测机器人几乎不动）；
-        而体坐标力控在实测里能稳定 0.6–0.8 m/s，因此驱动走力控，
-        轮子的滚动只做视觉表现。真实 mecanum 的滚子方案见 docs 第 13 节（待继续）。
+        两个实测结论（决定了这里的写法）：
+        1. 球轮只能沿铰链方向（机身 x）滚动，侧向推 40 N 也完全不动 —— 所以
+           `vy` 不参与驱动，上层执行器用「先转向、再前进」。
+        2. 在质心施加力（`xfrc_applied`）会把车头顶起来，只剩一个轮子着地，
+           之后力控推不动、倒车也无效（实测死锁）。改走轮速执行器后受力在
+           接地点，1.15 m/s 稳定、四轮着地。
         """
+        rad = max(1e-3, r.cfg.wheel_radius_m)
+        wv = float(np.clip(vx / rad, -45.0, 45.0))
+        for ai in r.actuators:
+            self.data.ctrl[ai] = wv
+        # 偏航力矩：轮子侧向静摩擦有 ~15 N·m 门槛，力矩必须给足
         adr = self._qvel_adr(r.body)
-        lin = self.data.qvel[adr:adr + 3]
-        yaw = self._yaw(r.body)
-        c, s = math.cos(yaw), math.sin(yaw)
-        v_world = np.array([c * vx - s * vy, s * vx + c * vy])
-        m = self.our_cfg.mass_kg
-        err = v_world - lin[:2]
-        f = m * err / 0.18
-        fmax = m * self.our_cfg.max_accel_m_s2 * 3.0
-        fn = float(np.linalg.norm(f))
-        if fn > fmax:
-            f *= fmax / fn
-        self.data.xfrc_applied[r.body, 0] += float(f[0])
-        self.data.xfrc_applied[r.body, 1] += float(f[1])
-        # 偏航力矩
-        iyaw = 0.30
-        tz = iyaw * (wz - float(self.data.qvel[adr + 5])) / 0.12
-        tmax = iyaw * 30.0
-        self.data.xfrc_applied[r.body, 5] += float(np.clip(tz, -tmax, tmax))
-        # 轮子按指令被动滚动（视觉）
-        rad = self.our_cfg.wheel_radius_m
-        for ai, w in zip(r.actuators, ((vx / rad,) * 4)):
-            self.data.ctrl[ai] = float(np.clip(w, -40, 40))
+        w_now = float(self.data.qvel[adr + 5])
+        err_w = wz - w_now
+        if abs(err_w) < 0.05:
+            tz = 0.0
+        else:
+            tz = 15.0 * err_w + (14.0 if err_w > 0 else -14.0)
+        self.data.xfrc_applied[r.body, 5] += float(np.clip(tz, -30.0, 30.0))
 
 
     # -----------------------------------------------------------------
@@ -832,8 +962,12 @@ class MjMatch:
                 ns.stuck_t = 0.0
 
     def _qvel_adr(self, body: int) -> int:
+        adr = self._vadr.get(body)
+        if adr is not None:
+            return adr
         for j in range(self.model.njnt):
             if self.model.jnt_bodyid[j] == body and self.model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE:
+                self._vadr[body] = int(self.model.jnt_dofadr[j])
                 return int(self.model.jnt_dofadr[j])
         return 0
 
@@ -940,14 +1074,22 @@ class MjMatch:
             self.model.geom_rgba[g] = rgba
 
     def _qpos_adr(self, body: int) -> int:
+        adr = self._qadr.get(body)
+        if adr is not None:
+            return adr
         for j in range(self.model.njnt):
             if self.model.jnt_bodyid[j] == body and self.model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE:
+                self._qadr[body] = int(self.model.jnt_qposadr[j])
                 return int(self.model.jnt_qposadr[j])
         return 0
 
     def step(self, dt: float) -> None:
         self.data.xfrc_applied[:] = 0.0
-        self._drive_logic(dt)
+        if self.controller is not None:
+            # 比赛模式：外部控制器（MatchRunner）在 mj_step 之前施加力/换球
+            self.controller(dt)
+        elif not self.with_robots:
+            self._drive_logic(dt)
         # 运动学携带：把球贴到机器人上方
         for r in self.robots.values():
             for i, bid in enumerate(r.carried):
@@ -968,7 +1110,10 @@ class MjMatch:
             self._update_hive_tipping(alliance, dt)
         mujoco.mj_step(self.model, self.data)
         self.time += dt
-        self._volunteer_update(dt)
+        self._volunteer_t += dt
+        if self._volunteer_t >= 0.05:
+            self._volunteer_update(self._volunteer_t)
+            self._volunteer_t = 0.0
         if self.viewer is not None:
             self.viewer.sync()
 
@@ -1016,6 +1161,11 @@ class MjMatch:
         self.data.qvel[da] = 0.0
         if st.get("cooldown", 0.0) > 0.0:
             return
+        # 载荷扫描 20 Hz 足够：240 Hz × 56 球 × 2 格会把单步拖到 3 ms
+        st["scan_t"] = float(st.get("scan_t", 0.0)) + dt
+        if st["scan_t"] < 0.05:
+            return
+        st["scan_t"] = 0.0
         up = self.up_cell_index(alliance)
         load_kg = 0.0
         for b in self.elements:
@@ -1027,6 +1177,7 @@ class MjMatch:
         if load_kg >= self.tip_mass_kg - 1e-9:
             st["state"] = "tipping"
             st["timer"] = 0.0
+            st["scan_t"] = 0.0
             st["start"] = float(self.data.qpos[qa])
             st["end"] = -st["rest"]          # 翻到对称的另一侧
 

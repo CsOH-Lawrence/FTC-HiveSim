@@ -25,7 +25,7 @@ from typing import Iterable, List, Optional, Sequence, Tuple
 import numpy as np
 
 CELL = 0.05                      # 栅格分辨率 (m)
-ROBOT_R = 0.20                   # 机器人碰撞半径（膨胀用；半宽 0.203）
+ROBOT_R = 0.24                   # 机器人碰撞半径（膨胀用；半宽 0.203）
 FIELD_HALF = 1.79
 GRID = int(2 * FIELD_HALF / CELL) + 1
 
@@ -77,7 +77,23 @@ class OccupancyMap:
     def _build(self, parts_path: Optional[Path]):
         root = Path(__file__).resolve().parent.parent
         p = parts_path or root / "assets" / "field" / "collision_parts.json"
-        if p.is_file():
+        vp = root / "assets" / "field" / "collision_voxel.json"
+        # 优先用体素碰撞（460 个盒子，含 A 型框架腿）；旧的 collision_parts.json
+        # 会漏掉稀疏的框架腿，导致 A* 把路线规划到腿上、机器人顶住后反复倒车。
+        used_voxel = False
+        if parts_path is None and vp.is_file():
+            for e in json.loads(vp.read_text(encoding="utf-8")):
+                if e.get("cat") == "perimeter":
+                    continue          # 见 mj_match：错位的幽灵墙
+                # 只把「会挡住车」的体素标进地图：机器人高约 0.30 m；
+                # A 型框架横梁（z≈0.94/1.05）在车顶上方，不应堵住导航。
+                lo = e["pos"][2] - e["half"][2]
+                hi = e["pos"][2] + e["half"][2]
+                if hi < 0.0 or lo > 0.32:
+                    continue
+                self._mark_box(e["pos"][0], e["pos"][1], e["half"][0], e["half"][1])
+            used_voxel = True
+        if not used_voxel and p.is_file():
             for e in json.loads(p.read_text(encoding="utf-8")):
                 if e["cat"] == "tiles":
                     continue
@@ -179,21 +195,20 @@ def smooth_path(path: Sequence[Tuple[float, float]], iters: int = 40) -> List[Tu
 
 def pure_pursuit(path: Sequence[Tuple[float, float]], pos: Tuple[float, float],
                  lookahead: float = 0.45) -> Optional[Tuple[float, float]]:
-    """返回前视点（世界坐标）。"""
+    """返回前视点（世界坐标）。向量化实现：每帧 4 台车都会调用，纯 Python 循环太贵。"""
     if not path:
         return None
-    p = np.array(pos, dtype=float)
-    pts = [np.array(q, dtype=float) for q in path]
-    # 最近点索引
-    d = [float(np.linalg.norm(q - p)) for q in pts]
-    k = int(np.argmin(d))
-    # 从前视距离处取点
-    acc = 0.0
-    for m in range(k, len(pts) - 1):
-        acc += float(np.linalg.norm(pts[m + 1] - pts[m]))
-        if acc >= lookahead:
-            return tuple(pts[m + 1])
-    return tuple(pts[-1])
+    pts = np.asarray(path, dtype=float)
+    p = np.asarray(pos, dtype=float)
+    k = int(np.argmin(np.linalg.norm(pts - p, axis=1)))
+    if k >= len(pts) - 1:
+        return (float(pts[-1][0]), float(pts[-1][1]))
+    seg = np.linalg.norm(np.diff(pts[k:], axis=0), axis=1)
+    acc = np.cumsum(seg)
+    j = int(np.searchsorted(acc, lookahead))
+    j = min(j, len(acc) - 1)
+    q = pts[k + 1 + j]
+    return (float(q[0]), float(q[1]))
 
 
 @dataclass

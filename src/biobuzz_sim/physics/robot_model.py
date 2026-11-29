@@ -285,15 +285,19 @@ def launcher_infeed_local(radius: float) -> Tuple[float, float, float]:
 
 
 def build_simple_robot(key: str, name: str, x: float, y: float,
-                       fmt=lambda v: f"{v:.6g}") -> RobotBuild:
+                       fmt=lambda v: f"{v:.6g}",
+                       color: Tuple[float, float, float, float] = (0.85, 0.15, 0.15, 1.0),
+                       ) -> RobotBuild:
     """**已验证可用的简化底盘**：一个碰撞盒 + 四个球轮（+ 视觉滚子）。
 
     精细模型（build_robot）的结构细节在碰撞上不稳定（实测只有 2 轮着地、
     原地打转），所以默认用这个简化底盘保证比赛能跑；精细模型保留备用。
     质量/轮径/电机参数仍取真实规格。
+
+    ``color`` 用于红/蓝方车体着色（比赛模式按联盟传入）。
     """
     f = fmt
-    hx = hy = 0.2032          # 18 in 底盘半宽（含轮）
+    hx = hy = 0.190            # 底盘半宽（略收窄，给框架腿/围墙留通行余量）
     hz = 0.122
     wheel_r = 0.0508          # 4 in
     body_mass = 10.5          # 整机（框架+电子+电机+结构）
@@ -303,8 +307,14 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
            f'      <inertial pos="0 0 -0.05" mass="{f(body_mass)}" '
            f'diaginertia="{f(body_mass*0.05)} {f(body_mass*0.05)} {f(body_mass*0.08)}"/>',
            f'      <geom name="{name}_chassis" type="box" size="{f(hx)} {f(hy)} {f(hz)}" '
-           f'mass="{f(body_mass)}" friction="0.5" rgba="0.85 0.15 0.15 1" '
-           'contype="2" conaffinity="5"/>']
+           f'mass="{f(body_mass)}" friction="0.5" '
+           f'rgba="{f(color[0])} {f(color[1])} {f(color[2])} {f(color[3])}" '
+           # contype=16 / conaffinity=1：
+           #   · 车-车不互撞（靠软件排斥保持距离），避免开场轮子互顶死锁；
+           #   · 车-球不碰撞（球只和轮子碰），否则球被卡在底盘下会把车顶起来，
+           #     四轮变一轮着地、力控完全推不动（实测就是这个死锁）；
+           #   · 车-地面/围墙照常（墙和地面 contype=1）。
+           'contype="16" conaffinity="1"/>']
     wheels = []
     act = []
     wx = hx * 0.86
@@ -341,8 +351,11 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
                    'diaginertia="4e-4 2e-4 4e-4"/>')
         out.append(f'        <geom name="{wn}_drive" type="sphere" '
                    f'size="{f(wheel_r)}" '
+                   # contype=16：轮子只和地面/围墙（contype=1）碰，不与球碰撞。
+                   # 否则球会被压在某个轮子下面把车顶起来，四轮变一轮着地、
+                   # 轮子空转，整场卡死（实测）。吸球本身是运动学吸附，不需要刚体接触。
                    'friction="0.8 0.05 0.002" rgba="0.1 0.1 0.1 1" '
-                   'contype="4" conaffinity="1"/>')
+                   'contype="16" conaffinity="1"/>')
         sign = -1.0 if sy < 0 else 1.0
         for ri in range(8):
             th = 2 * math.pi * ri / 8

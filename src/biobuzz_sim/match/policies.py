@@ -1,0 +1,107 @@
+"""对手 AI（也是我方 AI）：脚本策略 + 玩家操控预留接口。
+
+策略只看 `Observation`，不碰 MuJoCo。v1 用"脚本 + 效用"：
+  · 两台车都装满 4 个元素 → 一起去同一边 HIVE，各自占一个站位；
+  · 8 个花粉刚好 199.2 g = 翻转阈值，所以**必须双车协同**；
+  · 10 s 内没有出手机会 / 终场前 20 s → 有球就投，避免饿死。
+"""
+from __future__ import annotations
+
+from typing import Dict, Optional, Protocol
+
+from .actions import Action
+from .observation import BallObs, Observation, RobotObs
+
+
+class Policy(Protocol):
+    def act(self, obs: Observation) -> Dict[str, Action]:
+        ...
+
+
+class ScriptedPolicy:
+    def __init__(self, alliance: str, rng, label: str = "rusher"):
+        self.alliance = alliance
+        self.rng = rng
+        self.label = label
+        self.my_keys = ("A", "B") if alliance == "red" else ("C", "D")
+        self.mode = "farm"            # farm：攒球；attack：去投
+        self.claims: Dict[int, str] = {}
+        self.farm_t = 0.0
+        self.last_t = 0.0
+
+    # ------------------------------------------------ 主决策
+    def act(self, obs: Observation) -> Dict[str, Action]:
+        dt = max(0.0, obs.time - self.last_t)
+        self.last_t = obs.time
+        my = [obs.robots[k] for k in self.my_keys if k in obs.robots]
+        if not my:
+            return {}
+        hive = obs.hives.get(self.alliance)
+        carried = {r.key: r.carried for r in my}
+        total = sum(carried.values())
+        limit = 4
+
+        # 认领清理
+        live = {b.id for b in obs.balls}
+        self.claims = {bid: k for bid, k in self.claims.items()
+                       if bid in live and k in self.my_keys and k in carried}
+
+        # 模式迟滞：两台都装满 → 进攻；都空 → 回农场
+        if self.mode == "farm" and all(c >= limit for c in carried.values()):
+            self.mode = "attack"
+        elif self.mode == "attack" and total == 0:
+            self.mode = "farm"
+        if (obs.remaining < 20.0 or self.farm_t > 40.0) and total > 0:
+            self.mode = "attack"
+        if self.mode == "farm":
+            self.farm_t += dt
+        else:
+            self.farm_t = 0.0
+
+        acts: Dict[str, Action] = {}
+        for i, r in enumerate(my):
+            stance = (hive.stances[i] if hive is not None else None)
+            if self.mode == "attack" and r.carried > 0 and stance is not None:
+                acts[r.key] = Action("shoot", target=stance, hive=self.alliance)
+            elif r.carried >= limit and stance is not None:
+                acts[r.key] = Action("hold", target=stance, hive=self.alliance)
+            else:
+                ball = self._claim_nearest(obs, r)
+                if ball is not None:
+                    acts[r.key] = Action("collect", ball=ball.id)
+                else:
+                    acts[r.key] = Action("goto", target=self._roam_xy())
+        return acts
+
+    # ------------------------------------------------ 分球
+    def _claim_nearest(self, obs: Observation, robot: RobotObs) -> Optional[BallObs]:
+        best = None
+        best_d = 1e9
+        for b in obs.balls:
+            owner = self.claims.get(b.id)
+            if owner is not None and owner != robot.key:
+                continue
+            d = (b.x - robot.x) ** 2 + (b.y - robot.y) ** 2
+            if d < best_d:
+                best, best_d = b, d
+        if best is not None:
+            self.claims[best.id] = robot.key
+        return best
+
+    def _roam_xy(self):
+        return (-1.1, -1.2) if self.alliance == "red" else (1.1, -1.2)
+
+
+class ManualPolicy:
+    """预留玩家操控：外部把 Action 写进 `intents`，其余车保持 idle。"""
+
+    def __init__(self, keys):
+        self.keys = tuple(keys)
+        self.intents: Dict[str, Action] = {k: Action() for k in self.keys}
+
+    def set(self, key: str, action: Action) -> None:
+        if key in self.intents:
+            self.intents[key] = action
+
+    def act(self, obs: Observation) -> Dict[str, Action]:
+        return dict(self.intents)

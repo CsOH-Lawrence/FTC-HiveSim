@@ -1,0 +1,220 @@
+"""一场比赛：时钟 + 观测 + 策略 + 执行器 + 事件计分（MuJoCo 内核）。"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Dict, Optional
+
+import numpy as np
+
+from biobuzz_sim.physics import cell_geometry
+from biobuzz_sim.physics.mj_match import MjMatch
+
+from .actions import Action
+from .clock import MatchClock
+from .executor import RobotExecutor
+from .observation import BallObs, HiveObs, Observation, RobotObs
+from .policies import ManualPolicy, Policy, ScriptedPolicy
+from .scoring import Scoreboard
+
+POLICY_DT = 0.2          # 策略 5 Hz
+MAX_SUBSTEPS = 240
+
+
+class MatchRunner:
+    def __init__(self, seed: int = 7, visuals: bool = True,
+                 field_collision: bool = True,
+                 human_alliance: Optional[str] = None,
+                 policies: Optional[Dict[str, Policy]] = None):
+        self.seed = int(seed)
+        self.rng = np.random.default_rng(self.seed)
+        self.world = MjMatch(seed=self.seed, visuals=visuals,
+                             field_collision=field_collision,
+                             with_robots=True)
+        self.world.build()
+        self.clock = MatchClock.from_config(self.world.cfg.match)
+        self.score = Scoreboard()
+        self.shot_gate: Dict[str, float] = {"red": 0.0, "blue": 0.0}
+        self.executors: Dict[str, RobotExecutor] = {
+            key: RobotExecutor(self.world, key, self.rng, self.shot_gate)
+            for key in self.world.robots
+        }
+        self.manual: Optional[ManualPolicy] = None
+        if policies is None:
+            policies = {
+                "red": ScriptedPolicy("red", self.rng),
+                "blue": ScriptedPolicy("blue", self.rng),
+            }
+            if human_alliance in ("red", "blue"):
+                self.manual = ManualPolicy(("A", "B") if human_alliance == "red"
+                                           else ("C", "D"))
+                policies[human_alliance] = self.manual
+        self.policies = policies
+        self.world.controller = self._control
+
+        self._policy_accum = 0.0
+        self._accum = 0.0
+        self._prev_tips = dict(self.world._tips)
+        self.obs: Optional[Observation] = None
+        self.finished = False
+        self.final: Optional[dict] = None
+
+    # -----------------------------------------------------------------
+    def _control(self, dt: float) -> None:
+        if self.finished:
+            return
+        self._policy_accum += dt
+        if self._policy_accum >= POLICY_DT - 1e-9:
+            self._policy_accum -= POLICY_DT
+            obs = self.observe()
+            self.obs = obs
+            for alliance in ("red", "blue"):
+                policy = self.policies.get(alliance)
+                if policy is None:
+                    continue
+                for key, action in policy.act(obs).items():
+                    if key in self.executors:
+                        self.executors[key].set_action(action)
+        for ex in self.executors.values():
+            ex.update(dt)
+
+    # -----------------------------------------------------------------
+    def step(self, dt: float) -> None:
+        self.world.step(dt)
+        self.clock.update(dt)
+        self._check_tips()
+        if self.clock.finished and not self.finished:
+            self._finish()
+
+    def advance(self, wall_dt: float) -> None:
+        """按墙钟时间推进（GUI 用，沿用累计余数避免 12.5% 慢速 bug）。"""
+        ts = float(self.world.model.opt.timestep)
+        self._accum += float(wall_dt)
+        n = int(self._accum / ts)
+        if n > MAX_SUBSTEPS:
+            n = MAX_SUBSTEPS
+            self._accum = 0.0
+        else:
+            self._accum -= n * ts
+        for _ in range(max(1, n)):
+            if self.finished:
+                break
+            self.step(ts)
+
+    def run(self, seconds: Optional[float] = None) -> dict:
+        ts = float(self.world.model.opt.timestep)
+        while not self.finished:
+            if seconds is not None and self.world.time >= seconds:
+                break
+            self.step(ts)
+        return self.result()
+
+    # -----------------------------------------------------------------
+    def _check_tips(self) -> None:
+        for alliance in ("red", "blue"):
+            now = int(self.world._tips[alliance])
+            if now > self._prev_tips[alliance]:
+                for _ in range(now - self._prev_tips[alliance]):
+                    self.score.add_tip(alliance, self.world.time, self.clock.phase)
+                self._prev_tips[alliance] = now
+
+    def _finish(self) -> None:
+        self.finished = True
+        for alliance in ("red", "blue"):
+            up = self.world.up_cell_index(alliance)
+            n = sum(1 for bid, rec in self.world.elements.items()
+                    if not rec["carried"] and not rec["disabled"]
+                    and self.world._inside_cell(alliance, bid, up))
+            if n:
+                self.score.add_remnant(alliance, n, self.world.time, self.clock.phase)
+        # 停手，让 GUI 里车慢慢停下
+        self.world.controller = None
+        self.world.data.xfrc_applied[:] = 0.0
+        self.final = self.result()
+
+    # -----------------------------------------------------------------
+    def observe(self) -> Observation:
+        w = self.world
+        robots: Dict[str, RobotObs] = {}
+        for key, r in w.robots.items():
+            p = w.data.xpos[r.body]
+            robots[key] = RobotObs(
+                key=key, alliance=r.alliance, x=float(p[0]), y=float(p[1]),
+                yaw=float(w.robot_yaw(key)), carried=len(r.carried),
+                carrying=tuple(w.elements[b]["kind"] for b in r.carried),
+                cooldown=float(r.cooldown),
+            )
+        hives: Dict[str, HiveObs] = {}
+        for alliance in ("red", "blue"):
+            up = w.up_cell_index(alliance)
+            cell = w._cell_world_centers(alliance)[up]
+            load = 0.0
+            for bid, rec in w.elements.items():
+                if rec["carried"] or rec["disabled"]:
+                    continue
+                if w._inside_cell(alliance, bid, up, strict=True):
+                    load += float(rec["mass"])
+            hive = w.hive_body[alliance]
+            rot = w.data.xmat[hive].reshape(3, 3)
+            mouth = w.data.xpos[hive] + rot @ np.array(
+                cell_geometry.mouth_point_local(up))
+            s0 = w._pick_stance(alliance, cell, prefer_dx=-0.32)
+            s1 = w._pick_stance(alliance, cell, prefer_dx=+0.32)
+            if math.hypot(s0[0] - s1[0], s0[1] - s1[1]) < 0.25:
+                s1 = (s0[0] + 0.5, s0[1])
+            hives[alliance] = HiveObs(
+                alliance=alliance, up_cell=up,
+                load_g=load * 1000.0,
+                tipping=w.tipping[alliance]["state"] == "tipping",
+                tips=int(w._tips[alliance]),
+                mouth_xy=(float(mouth[0]), float(mouth[1])),
+                stances=(tuple(s0), tuple(s1)),
+            )
+        balls = []
+        for bid, rec in w.elements.items():
+            if rec["carried"] or rec["disabled"]:
+                continue
+            p = w.data.xpos[bid]
+            # 机器人到不了的球不进观测：在 CELL 里的（花蜜开局/翻完没倒出的）、
+            # 落在障碍栅格里的。否则 AI 会一直站在 HIVE 底下够一个够不到的球。
+            if not w.occ.free(float(p[0]), float(p[1])):
+                continue
+            if any(w._inside_cell(a, bid, idx)
+                   for a in ("red", "blue") for idx in (0, 1)):
+                continue
+            balls.append(BallObs(bid, rec["kind"], float(p[0]), float(p[1])))
+        balls = tuple(balls)
+        return Observation(
+            time=float(self.world.time), phase=self.clock.phase,
+            remaining=self.clock.remaining, robots=robots, hives=hives,
+            balls=balls,
+            scores={a: self.score.total(a) for a in ("red", "blue")},
+        )
+
+    # -----------------------------------------------------------------
+    def result(self) -> dict:
+        s = self.score.summary()
+        red, blue = s["red"], s["blue"]
+        if red["score"] > blue["score"]:
+            winner = "red"
+        elif blue["score"] > red["score"]:
+            winner = "blue"
+        else:
+            winner = "tie"
+        return {
+            "seed": self.seed,
+            "phase": self.clock.phase,
+            "time": round(float(self.world.time), 3),
+            "red": red,
+            "blue": blue,
+            "winner": winner,
+            "events": self.score.as_list(),
+            "robots": {
+                key: {"carried": len(r.carried),
+                      "pos": [round(float(v), 3) for v in self.world.data.xpos[r.body]]}
+                for key, r in self.world.robots.items()
+            },
+        }
+
+    def close(self) -> None:
+        self.world.close()

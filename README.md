@@ -38,6 +38,28 @@ pip install mujoco numpy pyyaml pillow
 
 窗口可以随便拉大，画面会跟着变清晰。
 
+## 比赛模式（AI vs AI）
+
+```bash
+python run_match.py
+```
+
+4 台机器人（红 A/B、蓝 C/D）自己打完整一场：AUTO 30 s → 换场 8 s → TELEOP 120 s。
+只统计 HIVE：TIP +20 分，赛末朝上格里的球每个 +2 分。
+
+- 窗口顶部：阶段 / 剩余时间 / 比分 / TIP 数
+- 按钮：暂停、重开、1×/2×/4×、全景 / 红 HIVE / 蓝 HIVE / 跟随 A
+- 勾选「玩家接管红队」：WASD 移动 A 车、空格投篮、E 捡球、Q 停车
+- 拖动画面旋转、滚轮缩放、窗口可拉伸
+
+不想开窗口跑批量：
+
+```bash
+python run_batch.py --n 20 --seed 0 --out logs/matches.jsonl
+```
+
+实现细节、实测数据和设计取舍见 [docs/MATCH.md](docs/MATCH.md)。
+
 ## 历史版本
 
 ### v0.1.0

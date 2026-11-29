@@ -1,0 +1,21 @@
+"""机器人动作（策略输出）。"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional, Tuple
+
+# idle: 停住；collect: 追球 + 吸球；goto: 去某点；
+# shoot: 去站位、对准、发射；hold: 去站位等待（不发射，等队友装满）
+KINDS = ("idle", "collect", "goto", "shoot", "hold")
+
+
+@dataclass(frozen=True)
+class Action:
+    kind: str = "idle"
+    ball: Optional[int] = None
+    target: Optional[Tuple[float, float]] = None
+    hive: Optional[str] = None
+
+    def __post_init__(self):
+        if self.kind not in KINDS:
+            raise ValueError(f"未知动作 {self.kind!r}（允许：{KINDS}）")
