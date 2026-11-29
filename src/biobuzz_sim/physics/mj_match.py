@@ -369,6 +369,15 @@ class MjMatch:
                     if any(float(np.linalg.norm(c[:2] - m[:2])) < 0.10 for m in moved):
                         continue
                     bad = False
+                    # 不能挪到**任何**一辆车的车底（后面的车挪球时可能落到前面的车脚下，
+                    # 实测球卡在底盘中会把车顶起 2–5 cm）
+                    for other_rob in self.robots.values():
+                        op = self.data.xpos[other_rob.body]
+                        if float(np.linalg.norm(c[:2] - op[:2])) < 0.45:
+                            bad = True
+                            break
+                    if bad:
+                        continue
                     for obid, orec in self.elements.items():
                         if obid == bid or orec["carried"] or orec["disabled"]:
                             continue
@@ -789,15 +798,12 @@ class MjMatch:
         wv = float(np.clip(vx / rad, -45.0, 45.0))
         for ai in r.actuators:
             self.data.ctrl[ai] = wv
-        # 偏航力矩：轮子侧向静摩擦有 ~15 N·m 门槛，力矩必须给足
+        # 偏航：运动学角速度。球轮没有真实 45° 滚子（滚子是视觉件），
+        # 靠车身力矩原地转会翘头/跳（实测 z 从 0.16 m 抬到 0.3–0.49 m），
+        # 差速转向又几乎转不动。这里和 HIVE 翻转一样用运动学角速度；
+        # 平移、球/车碰撞仍是真实物理。
         adr = self._qvel_adr(r.body)
-        w_now = float(self.data.qvel[adr + 5])
-        err_w = wz - w_now
-        if abs(err_w) < 0.05:
-            tz = 0.0
-        else:
-            tz = 15.0 * err_w + (14.0 if err_w > 0 else -14.0)
-        self.data.xfrc_applied[r.body, 5] += float(np.clip(tz, -30.0, 30.0))
+        self.data.qvel[adr + 5] = float(np.clip(wz, -2.5, 2.5))
 
 
     # -----------------------------------------------------------------

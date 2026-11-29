@@ -48,6 +48,7 @@ class RobotExecutor:
         self.slot = 0
         self.shots = 0
         self.pickup_accum = 0.0
+        self.speed = 0.0
 
     # ------------------------------------------------ 接口
     def set_action(self, action: Action) -> None:
@@ -153,8 +154,8 @@ class RobotExecutor:
             r.carried.insert(0, bid)
             return False
         dirn = horiz / dh
-        start = np.array([pos[0] + 0.34 * dirn[0],
-                          pos[1] + 0.34 * dirn[1],
+        start = np.array([pos[0] + 0.30 * dirn[0],
+                          pos[1] + 0.30 * dirn[1],
                           0.46 + 0.03 * (self.slot % 2)])
         h = float(aim_point[2] - start[2])
         pitch = math.radians(SHOT_PITCH_DEG)
@@ -204,7 +205,7 @@ class RobotExecutor:
         rot = w.data.xmat[hive].reshape(3, 3)
         axis = rot @ np.array([0.0, float(cell_geometry.mouth_dir(up)), 0.0])
         axis = axis / (np.linalg.norm(axis) + 1e-9)
-        return self._mouth_world() - axis * 0.05 - np.array([0.0, 0.0, 0.04])
+        return self._mouth_world() - axis * 0.05
 
     def _aim_error(self) -> float:
         pos = self.world.data.xpos[self.robot.body]
@@ -280,8 +281,14 @@ class RobotExecutor:
         if abs(err) > 0.5:
             w._apply_mecanum(r, 0.0, 0.0, 6.0 if err > 0 else -6.0)
         else:
-            speed_eff = float(np.linalg.norm(v)) * max(0.0, math.cos(err))
-            w._apply_mecanum(r, speed_eff, 0.0, float(np.clip(6.0 * err, -4.0, 4.0)))
+            target = float(np.linalg.norm(v)) * max(0.0, math.cos(err))
+            # 加速度限制：轮速伺服瞬间给满会把车头抬起来（低底盘会蹭地、跳着走）
+            if target >= self.speed:
+                self.speed = min(target, self.speed + 2.5 * dt)
+            else:
+                self.speed = max(target, self.speed - 4.0 * dt)
+            w._apply_mecanum(r, self.speed, 0.0,
+                             float(np.clip(6.0 * err, -4.0, 4.0)))
 
         adr = w._qvel_adr(r.body)
         spd = float(np.linalg.norm(w.data.qvel[adr:adr + 2]))
@@ -309,5 +316,6 @@ class RobotExecutor:
             self.prog_t = 0.0
 
     def _stop(self, turn: float = 0.0) -> None:
+        self.speed = 0.0
         wz = float(np.clip(8.0 * turn, -6.0, 6.0))
         self.world._apply_mecanum(self.robot, 0.0, 0.0, wz)

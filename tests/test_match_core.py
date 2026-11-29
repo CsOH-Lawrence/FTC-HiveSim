@@ -169,3 +169,35 @@ def test_shot_trajectory_aims_at_mouth():
         assert best < 0.25, f"弹道离格口最近 {best:.3f} m"
     finally:
         r.close()
+
+def test_ball_does_not_lift_chassis():
+    """球可以顶到挡板/底盘，但不能把车顶起来（底盘 z 基本不变）。"""
+    r = MatchRunner(seed=2, visuals=False, field_collision=True)
+    try:
+        w = r.world
+        rob = w.robots["A"]
+        p0 = w.data.xpos[rob.body].copy()
+        bid = next(b for b, rec in w.elements.items()
+                   if not rec["carried"] and rec["kind"] == "POLLEN")
+        qa, va = w._qpos_adr(bid), w._qvel_adr(bid)
+        w.data.qpos[qa:qa + 3] = [p0[0] + 0.45, p0[1], 0.06]
+        w.data.qpos[qa + 3:qa + 7] = [1, 0, 0, 0]
+        w.data.qvel[va:va + 6] = 0
+        w.elements[bid]["carried"] = False
+        w.elements[bid]["disabled"] = False
+        w.set_ball_active(bid, True)
+        mujoco.mj_forward(w.model, w.data)
+        state = {"v": 0.0}
+
+        def ctrl(dt):
+            state["v"] = min(1.0, state["v"] + 2.5 * dt)
+            w._apply_mecanum(rob, state["v"], 0.0, 0.0)
+
+        w.controller = ctrl
+        max_z = 0.0
+        for _ in range(480):
+            w.step(1 / 240)
+            max_z = max(max_z, float(w.data.xpos[rob.body][2]))
+        assert max_z < p0[2] + 0.006, f"底盘被抬高了 {max_z - p0[2]:.3f} m"
+    finally:
+        r.close()

@@ -297,28 +297,59 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
     ``color`` 用于红/蓝方车体着色（比赛模式按联盟传入）。
     """
     f = fmt
-    hx = hy = 0.190            # 底盘半宽（略收窄，给框架腿/围墙留通行余量）
-    hz = 0.122
     wheel_r = 0.0508          # 4 in
     body_mass = 10.5          # 整机（框架+电子+电机+结构）
-    z = wheel_r + hz - 0.003        # 略微压入地面，保证四轮同时受力
+
+    # ---- 几何：挡板外沿 18 in 见方，麦轮收在挡板里面 ----
+    # 挡板（skirt）从 z=-0.005 一直到 z=0.2075，底边离地 1.5 cm（< 球半径 3.56 cm），
+    # 球钻不到车底；底盘板底 z=0.0075，同样低于球心，球只会被挡板/底盘推着走，
+    # 不会把车头顶起来。
+    skirt_half = 0.2286       # 18 in 见方挡板（外沿）
+    skirt_t = 0.006
+    skirt_bottom = 0.002
+    skirt_top = 0.2075
+    skirt_chz = 0.5 * (skirt_top - skirt_bottom)
+    skirt_cz = 0.5 * (skirt_top + skirt_bottom) - 0.160
+    chassis_half = 0.200
+    chassis_bottom = 0.015
+    chassis_hz = 0.100
+    chassis_cz = chassis_bottom + chassis_hz - 0.160
+    wheel_hz = 0.1292         # 轮心 z = 0.0308，轮底刚好在地面 (-0.02)
+    z = 0.160                 # body 原点（轮子接地时的稳定高度）
+
+    # 位掩码：16 = 机器人，1 = 地面/围墙，4 = 球。
+    #   · 车-车互撞（16 & 21 = 16）；
+    #   · 车-球互撞（4 & 21 = 4）：球被挡板/底盘推开，不参与吸球（吸球仍是运动学）；
+    #   · 车-地面/围墙照常（1 & 21 = 1）；
+    #   · 车-HIVE 不碰（8 & 21 = 0），车可以从架下穿过。
+    mask = 'contype="16" conaffinity="21"'
     out = [f'    <body name="{name}" pos="{f(x)} {f(y)} {f(z)}">',
            '      <freejoint/>',
            f'      <inertial pos="0 0 -0.05" mass="{f(body_mass)}" '
            f'diaginertia="{f(body_mass*0.05)} {f(body_mass*0.05)} {f(body_mass*0.08)}"/>',
-           f'      <geom name="{name}_chassis" type="box" size="{f(hx)} {f(hy)} {f(hz)}" '
-           f'mass="{f(body_mass)}" friction="0.5" '
+           f'      <geom name="{name}_chassis" type="box" '
+           f'size="{f(chassis_half)} {f(chassis_half)} {f(chassis_hz)}" '
+           f'pos="0 0 {f(chassis_cz)}" mass="{f(body_mass)}" friction="0.5" '
            f'rgba="{f(color[0])} {f(color[1])} {f(color[2])} {f(color[3])}" '
-           # 位掩码：16 = 机器人，1 = 地面/围墙（球 4、HIVE 8 不参与）。
-           #   · 车-车互撞（16 & 17 = 16），有实体接触，不再互相穿模；
-           #   · 车-球不碰撞（16 & 7 = 0，4 & 17 = 0）：球卡在底盘下会把车顶起来，
-           #     四轮变一轮着地，实测整场死锁；吸球本来就是运动学吸附；
-           #   · 车-地面/围墙照常（1 & 17 = 1）。
-           'contype="16" conaffinity="17"/>']
+           f'{mask}/>']
+    # 一圈挡板：前后 + 左右，底边离地 1.5 cm
+    skirt_rgba = (color[0] * 0.55, color[1] * 0.55, color[2] * 0.55, 1.0)
+    for sx, sy in ((0.0, 1.0), (0.0, -1.0)):
+        out.append(f'      <geom name="{name}_skirt_y{sy:+.0f}" type="box" '
+                   f'pos="0 {f(sy * (skirt_half - skirt_t))} {f(skirt_cz)}" '
+                   f'size="{f(skirt_half)} {f(skirt_t)} {f(skirt_chz)}" mass="0" '
+                   f'friction="0.4" rgba="{f(skirt_rgba[0])} {f(skirt_rgba[1])} '
+                   f'{f(skirt_rgba[2])} 1" {mask}/>')
+    for sx, sy in ((1.0, 0.0), (-1.0, 0.0)):
+        out.append(f'      <geom name="{name}_skirt_x{sx:+.0f}" type="box" '
+                   f'pos="{f(sx * (skirt_half - skirt_t))} 0 {f(skirt_cz)}" '
+                   f'size="{f(skirt_t)} {f(skirt_half)} {f(skirt_chz)}" mass="0" '
+                   f'friction="0.4" rgba="{f(skirt_rgba[0])} {f(skirt_rgba[1])} '
+                   f'{f(skirt_rgba[2])} 1" {mask}/>')
     wheels = []
     act = []
-    wx = hx * 0.86
-    wy = hy * 0.94
+    wx = 0.165
+    wy = 0.165
     # ---- 发射器（真实飞轮，55° 仰角；简单底盘也要有，否则无法投篮）----
     qw = math.cos(LAUNCH_PITCH / 2.0)
     qy = -math.sin(LAUNCH_PITCH / 2.0)   # 负号=抬头
@@ -345,15 +376,15 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
 
     for wi, (sx, sy) in enumerate(((+1, +1), (+1, -1), (-1, +1), (-1, -1))):
         wn = f"wheel_{key}{wi}"
-        out.append(f'      <body name="{wn}" pos="{f(sx*wx)} {f(sy*wy)} {f(-hz)}">')
+        out.append(f'      <body name="{wn}" pos="{f(sx*wx)} {f(sy*wy)} {f(-wheel_hz)}">')
         out.append(f'        <joint name="{wn}_j" type="hinge" axis="0 1 0" damping="0.005"/>')
         out.append(f'        <inertial pos="0 0 0" mass="{f(WHEEL_MASS)}" '
                    'diaginertia="4e-4 2e-4 4e-4"/>')
         out.append(f'        <geom name="{wn}_drive" type="sphere" '
                    f'size="{f(wheel_r)}" '
-                   # 轮子：碰地面/围墙，也碰别的车（16 & 17 = 16），不碰球。
+                   # 轮子收在挡板里：碰地面/围墙/别的车，也碰球（球进不到车底）。
                    'friction="0.8 0.05 0.002" rgba="0.1 0.1 0.1 1" '
-                   'contype="16" conaffinity="17"/>')
+                   f'{mask}/>')
         sign = -1.0 if sy < 0 else 1.0
         for ri in range(8):
             th = 2 * math.pi * ri / 8
