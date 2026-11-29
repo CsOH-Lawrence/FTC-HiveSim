@@ -93,6 +93,15 @@ class RobotExecutor:
                 self._maybe_place_flower(a.target)
             return
 
+        if a.kind == "garden" and a.target is not None:
+            dist = math.hypot(p2[0] - a.target[0], p2[1] - a.target[1])
+            if dist > 0.18:
+                self._drive_to(a.target, dt)
+            else:
+                self._stop()
+                self._maybe_place_garden(a.target)
+            return
+
         if a.kind == "park" and a.target is not None:
             dist = math.hypot(p2[0] - a.target[0], p2[1] - a.target[1])
             if dist > 0.12:
@@ -134,6 +143,13 @@ class RobotExecutor:
         best, bd = None, PICKUP_R ** 2
         for bid, rec in w.elements.items():
             if rec["carried"] or rec["disabled"]:
+                continue
+            # G408：不得 CONTROL 对手的 NECTAR
+            if rec["kind"].startswith("NECTAR_") and rec["kind"] != f"NECTAR_{self.alliance}":
+                continue
+            # 最后 60 s 前不捡 NECTAR：留给花（G410 前放花只值 2 分/个，还要吃犯规）
+            if (rec["kind"].startswith("NECTAR_")
+                    and w.time < rules.TOTAL_S - rules.NECTAR_UNLOCK_REMAINING_S):
                 continue
             if rec.get("no_pick_until", 0.0) > w.time:
                 continue
@@ -377,6 +393,34 @@ class RobotExecutor:
         w.set_ball_active(bid, True)
         w.set_ball_visible(bid, True)
         self.next_place = w.time + 0.55
+        return True
+
+
+    def _maybe_place_garden(self, target) -> bool:
+        """把 POLLEN 放进本联盟 GARDEN（运动学放置，1 分/个）。"""
+        w, r = self.world, self.robot
+        if w.time < self.next_place:
+            return False
+        pick = next((i for i, b in enumerate(r.carried)
+                     if w.elements[b]["kind"] == "POLLEN"), None)
+        if pick is None:
+            return False
+        bid = r.carried.pop(pick)
+        qa, va = w._qpos_adr(bid), w._qvel_adr(bid)
+        # 在花园长度方向错开摆，避免叠在同一个点
+        slot = (len([b for b in w.elements if not w.elements[b]["carried"]
+                     and not w.elements[b]["disabled"]]) % 3) - 1
+        w.data.qpos[qa:qa + 3] = [target[0] + 0.12 * slot, target[1], 0.18]
+        w.data.qpos[qa + 3:qa + 7] = [1.0, 0.0, 0.0, 0.0]
+        w.data.qvel[va:va + 6] = 0.0
+        rec = w.elements[bid]
+        rec["carried"] = False
+        rec["disabled"] = False
+        rec["initial"] = False
+        rec["no_pick_until"] = w.time + 2.0
+        w.set_ball_active(bid, True)
+        w.set_ball_visible(bid, True)
+        self.next_place = w.time + 0.5
         return True
 
     def _stop(self, turn: float = 0.0) -> None:

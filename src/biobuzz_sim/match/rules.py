@@ -57,8 +57,9 @@ ROBOT_HALF_M = 0.2286          # 挡板外沿（18 in）
 # 矩形 = (x_min, x_max, y_min, y_max)，单位 m，场地中心原点
 Rect = Tuple[float, float, float, float]
 
+# 红在西南墙、蓝在东北墙（180° 旋转对称；见 CAD 胶带）
 LOADING_ZONE: Dict[str, Rect] = {
-    "red": (-1.781, -1.501, 0.607, 1.184),
+    "red": (-1.781, -1.501, -1.184, -0.607),
     "blue": (1.501, 1.781, 0.607, 1.184),
 }
 GARDEN: Dict[str, Rect] = {

@@ -78,6 +78,12 @@ class ScriptedPolicy:
                     if (fl.x - r.x) ** 2 + (fl.y - r.y) ** 2 < 0.75 ** 2:
                         self.placed_flowers.add(fl.idx)
                     continue
+            # 花园：末段没有 NECTAR、球又不够翻 HIVE 时，把 POLLEN 放进自家 GARDEN
+            if (obs.remaining <= 12.0 and not has_nectar
+                    and any(k == "POLLEN" for k in r.carrying)
+                    and sum(rr.carried for rr in my) < 8):
+                acts[r.key] = Action("garden", target=self._garden_center())
+                continue
             if self.mode == "attack" and r.carried > 0 and stance is not None:
                 acts[r.key] = Action("shoot", target=stance, hive=self.alliance)
             elif r.carried >= limit and stance is not None:
@@ -94,7 +100,14 @@ class ScriptedPolicy:
     def _claim_nearest(self, obs: Observation, robot: RobotObs) -> Optional[BallObs]:
         best = None
         best_d = 1e9
+        unlocked = obs.remaining <= rules.NECTAR_UNLOCK_REMAINING_S
         for b in obs.balls:
+            # G408：不认领对手的 NECTAR
+            if b.kind.startswith("NECTAR_") and b.kind != f"NECTAR_{self.alliance}":
+                continue
+            # T-60 前只捡 POLLEN；解锁后优先 NECTAR（花的收益更高）
+            if b.kind.startswith("NECTAR_") != unlocked:
+                continue
             owner = self.claims.get(b.id)
             if owner is not None and owner != robot.key:
                 continue
@@ -108,6 +121,10 @@ class ScriptedPolicy:
 
     def _loading_center(self):
         x0, x1, y0, y1 = rules.LOADING_ZONE[self.alliance]
+        return (0.5 * (x0 + x1), 0.5 * (y0 + y1))
+
+    def _garden_center(self):
+        x0, x1, y0, y1 = rules.GARDEN[self.alliance]
         return (0.5 * (x0 + x1), 0.5 * (y0 + y1))
 
     def _claim_flower(self, obs: Observation, robot: RobotObs):

@@ -22,10 +22,10 @@ def test_point_values_match_manual():
 def test_zones_follow_tape():
     # 红 LOADING 在西墙，蓝在东墙；GARDEN 在对角（红西北、蓝东南）
     x0, x1, y0, y1 = rules.LOADING_ZONE["red"]
-    assert x1 < 0 and 0.6 < y0 < y1 < 1.2
+    assert x1 < 0 and -1.2 < y0 < y1 < -0.6
     x0, x1, y0, y1 = rules.LOADING_ZONE["blue"]
     assert x0 > 0 and 0.6 < y0 < y1 < 1.2
-    assert rules.robot_park((-1.64, 0.9), "red")
+    assert rules.robot_park((-1.64, -0.9), "red")
     assert rules.robot_park((1.64, 0.9), "blue")
     assert not rules.robot_park((1.64, 0.9), "red")
     # 红花园在西北、蓝花园在东南
@@ -85,3 +85,57 @@ def test_scoreboard_phase_and_flower_events():
     assert s["auto_points"] == 3 + 5 + 20
     assert s["auto_tips"] == 1
     assert s["flower_points"] == 4 + 5
+
+
+def test_garden_counts_only_its_zone():
+    from biobuzz_sim.match import rules
+    x0, x1, y0, y1 = rules.GARDEN["red"]
+    cx, cy = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+    balls = [{"kind": "POLLEN", "pos": (cx, cy, 0.05)}]
+    assert rules.tally_garden("red", balls) == 1
+    assert rules.tally_garden("blue", balls) == 0
+
+
+def test_g410_major_foul_when_nectar_in_flower_early():
+    from biobuzz_sim.match import rules
+    from biobuzz_sim.match.runner import MatchRunner
+
+    r = MatchRunner(seed=1, visuals=False, field_collision=True)
+    try:
+        w = r.world
+        bid = next(b for b, rec in w.elements.items()
+                   if rec["kind"] == "NECTAR_red" and not rec["carried"])
+        ox, oy = rules.FLOWER_OPENINGS[0]
+        qa, va = w._qpos_adr(bid), w._qvel_adr(bid)
+        w.data.qpos[qa:qa + 3] = [ox, oy, 0.40]
+        w.data.qpos[qa + 3:qa + 7] = [1, 0, 0, 0]
+        w.data.qvel[va:va + 6] = 0
+        w.elements[bid]["disabled"] = False
+        w.set_ball_active(bid, True)
+        import mujoco
+        mujoco.mj_forward(w.model, w.data)
+        r._check_fouls()
+        fouls = [e for e in r.score.events if e.kind == "foul"]
+        assert len(fouls) == 1 and fouls[0].alliance == "blue" and fouls[0].points == 20
+        r._check_fouls()          # 同一颗球不重复判罚
+        assert len([e for e in r.score.events if e.kind == "foul"]) == 1
+    finally:
+        r.close()
+
+
+def test_policy_ignores_opponent_nectar():
+    from biobuzz_sim.match.observation import BallObs, HiveObs, Observation, RobotObs
+    from biobuzz_sim.match.policies import ScriptedPolicy
+
+    robots = {"A": RobotObs("A", "red", 0, 0, 0, 0),
+              "B": RobotObs("B", "red", 0, 1, 0, 0),
+              "C": RobotObs("C", "blue", 1, 0, 0, 0),
+              "D": RobotObs("D", "blue", 1, 1, 0, 0)}
+    hives = {a: HiveObs(a, 1, 0, False, 0, (0, 0), ((0, 0), (0, 0)))
+             for a in ("red", "blue")}
+    obs = Observation(time=0, phase="TELEOP", remaining=100,
+                      robots=robots, hives=hives,
+                      balls=(BallObs(7, "NECTAR_blue", 0.1, 0.1),),
+                      scores={"red": 0, "blue": 0})
+    acts = ScriptedPolicy("red", None).act(obs)
+    assert all(a.kind != "collect" for a in acts.values())

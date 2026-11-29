@@ -57,6 +57,7 @@ class MatchRunner:
         self._accum = 0.0
         self._prev_tips = dict(self.world._tips)
         self._auto_scored = False
+        self._g410_seen: set = set()
         self.obs: Optional[Observation] = None
         self.finished = False
         self.final: Optional[dict] = None
@@ -77,6 +78,7 @@ class MatchRunner:
                 for key, action in policy.act(obs).items():
                     if key in self.executors:
                         self.executors[key].set_action(action)
+            self._check_fouls()
         for ex in self.executors.values():
             ex.update(dt)
 
@@ -112,6 +114,28 @@ class MatchRunner:
                 break
             self.step(ts)
         return self.result()
+
+    def _check_fouls(self) -> None:
+        """G410：NECTAR 在最后 60 s 之前进入 FLOWER → MAJOR FOUL（+20 给对手）。"""
+        if self.clock.remaining <= rules.NECTAR_UNLOCK_REMAINING_S:
+            return
+        w = self.world
+        for bid, rec in w.elements.items():
+            if not rec["kind"].startswith("NECTAR_"):
+                continue
+            if rec["carried"] or rec["disabled"]:
+                continue
+            p = w.data.xpos[bid]
+            if any(rules.ball_in_flower_volume(float(p[0]), float(p[1]),
+                                               float(p[2]), fi)
+                   for fi in range(len(rules.FLOWER_BASES))):
+                if bid in self._g410_seen:
+                    continue
+                self._g410_seen.add(bid)
+                offender = rec["kind"].split("_")[1]
+                victim = "blue" if offender == "red" else "red"
+                self.score.add_foul(victim, float(w.time), self.clock.phase,
+                                    True, "G410 NECTAR in FLOWER before T-60")
 
     # -----------------------------------------------------------------
     def _check_tips(self) -> None:
