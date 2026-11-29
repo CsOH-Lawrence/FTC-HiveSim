@@ -33,6 +33,7 @@ try:
 except ImportError:                      # 直接跑脚本时把 src/ 加进 sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from biobuzz_sim.physics.mj_match import MjMatch
+from biobuzz_sim.match import TIP_POINTS, MatchClock  # noqa: E402
 from biobuzz_sim.physics import cell_geometry  # noqa: E402
 
 W, H = 960, 640
@@ -79,6 +80,9 @@ class Sandbox:
         self._next_fire = 0.0
         self._step_accum = 0.0          # 子步余数（见 advance_budget）
         self.W, self.H = W, H
+        # 比赛时钟：AUTO 30 s → TRANSITION 8 s → TELEOP 120 s（手册 §10）
+        self.clock = MatchClock.from_config(self.m.cfg.match)
+        self._last_tips = {"red": 0, "blue": 0}
         # 把机器人停在场内角落（之前停在 2.6,2.6 是围墙外，会飘在场地外）
         # 站位间距 0.8 m：0.35 m 会让相邻车体互相插入（实测 wheel↔chassis −51 mm），
         # 开局就把整车顶歪。
@@ -264,6 +268,8 @@ class Sandbox:
         self.used = set()
         self.dropped = 0
         self.fire_queue = []
+        self.clock.reset()
+        self._last_tips = {"red": 0, "blue": 0}
         # 重置翻转观测状态（物理翻转不用改 qpos，只要把「上次停在哪侧」对齐）
         for a in ("red", "blue"):
             self.m.tipping[a] = {"state": "idle", "side": 1, "angle": 0.0,
@@ -282,6 +288,15 @@ class Sandbox:
             return
         for _ in range(n):
             self.m.step(self.m.model.opt.timestep)
+        # 比赛时钟：只在「开始比赛」后推进，顺便把翻转记进事件日志
+        if self.clock.running:
+            self.clock.tick(dt)
+            for a in ("red", "blue"):
+                tips = int(self.m._tips.get(a, 0))
+                if tips > self._last_tips[a]:
+                    self.clock.log("tip", alliance=a, tips=tips,
+                                   score=tips * TIP_POINTS)
+                    self._last_tips[a] = tips
         # 停放的球钉在原地（否则 m.step 会把它们挪到机器人料仓并互相挤压）
         for b, pos in getattr(self, "parked", {}).items():
             qb = self.m._qpos_adr(b)
@@ -328,6 +343,14 @@ class Sandbox:
         out["dropped"] = self.dropped
         out["remaining"] = len(self.pollen) + len(self.nectar) - len(self.used)
         out["tip_mass_g"] = m.tip_mass_kg * 1000.0
+        # 比赛层
+        clk = self.clock
+        out["phase"] = clk.phase
+        out["phase_label"] = clk.label
+        out["phase_remaining"] = clk.phase_remaining
+        out["match_elapsed"] = clk.elapsed
+        out["match_running"] = clk.running
+        out["score"] = MatchClock.score({a: int(m._tips.get(a, 0)) for a in ("red", "blue")})
         return out
 
     def render(self):
@@ -520,6 +543,18 @@ def run_gui() -> int:
     btn_s01.s = 0.1
     btn_s01.pack(side="left", padx=2)
 
+    # ---- 比赛：开始 / 暂停（AUTO 30s → 换场 8s → TELEOP 120s）
+    def toggle_match():
+        if sb.clock.running:
+            sb.clock.pause()
+        else:
+            sb.clock.start()
+        btn_match.config(text="暂停比赛" if sb.clock.running else "开始比赛")
+
+    tk.Label(row2, text="  ", bg=GUI_BG).pack(side="left")
+    btn_match = mk(row2, "开始比赛", toggle_match, width=8)
+    btn_match.pack(side="left", padx=3)
+
     tk.Label(row2, text="   拖动画面旋转 · 滚轮缩放 · 窗口可自由拉伸",
              bg=GUI_BG, fg="#7d8894", font=("Microsoft YaHei UI", 9)).pack(side="left")
 
@@ -602,7 +637,12 @@ def run_gui() -> int:
             fps["n"] = 0
         r = sb.readout()
         rd, bl = r["red"], r["blue"]
-        info.set(f"红 {rd['angle']:+6.1f}° 载荷{rd['load_g']:5.0f}g 翻{rd['tips']}次 {rd['state']}   "
+        sc = r["score"]
+        clock_txt = (f"{r['phase_label']} {int(r['phase_remaining'] // 60):d}:"
+                     f"{int(r['phase_remaining'] % 60):02d}"
+                     if r["match_running"] or r["match_elapsed"] > 0 else "待开始")
+        info.set(f"比分 红{sc['red']:3d} : 蓝{sc['blue']:3d}   {clock_txt}   "
+                 f"红 {rd['angle']:+6.1f}° 载荷{rd['load_g']:5.0f}g 翻{rd['tips']}次 {rd['state']}   "
                  f"蓝 {bl['angle']:+6.1f}° 载荷{bl['load_g']:5.0f}g 翻{bl['tips']}次 {bl['state']}   "
                  f"阈值 {r['tip_mass_g']:.0f}g   已投 {r['dropped']} / 余 {r['remaining']}   "
                  f"{sb.W}×{sb.H}   {fps['v']:.0f} fps"
