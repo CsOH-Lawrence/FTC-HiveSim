@@ -179,18 +179,17 @@ class Sandbox:
         """
         cell = self._up_cell(alliance)
         stance = self.m._pick_stance(alliance, cell)
-        # 格口点：用 cell_geometry 的真实开口方向（cell0 开口 -y，cell1 开口 +y）
         up_idx = self.m.up_cell_index(alliance)
         rot = self.m.data.xmat[self.m.hive_body[alliance]].reshape(3, 3)
-        mouth = cell_geometry.mouth_dir(up_idx)
-        mouth_center_local = np.array(cell_geometry.mouth_point_local(up_idx))
-        mouth_axis = (rot @ np.array([0.0, float(mouth), 0.0]))
-        mouth_axis /= np.linalg.norm(mouth_axis)
-        mouth_center = self.m.data.xpos[self.m.hive_body[alliance]] + rot @ mouth_center_local
-        # 瞄点：格口中心往里一点、再压低 —— 球以**下降**姿态落进格子
-        mouth_point = (mouth_center - mouth_axis * 0.05
-                       - np.array([0.0, 0.0, 0.04]))
-        # 出手朝向：从站位指向格口点（水平面内）
+        # 瞄点：**内腔中心**（不是格口中心）。原来瞄"格口往里 5 cm、再压低 4 cm"，
+        # 这个偏移是沿格口法线算的，HIVE 翻到另一侧后法线方向变了，落点会偏到
+        # 格口外沿（球撞边缘、能量被吃掉、堆在靠近格口的一侧），导致「翻过去之后
+        # 再投球推不回来」。瞄内腔中心 → 两个方向的落点一致，球都滚到格底角落。
+        cavity_local = np.array([0.0, cell_geometry.cell_center_y(up_idx),
+                                 0.5 * (cell_geometry.FLOOR_Z + cell_geometry.TOP_Z)])
+        hive_pos = self.m.data.xpos[self.m.hive_body[alliance]]
+        mouth_point = hive_pos + rot @ cavity_local - np.array([0.0, 0.0, 0.03])
+        # 出手朝向：从站位指向瞄点（水平面内）
         aim = math.atan2(mouth_point[1] - stance[1], mouth_point[0] - stance[0])
         if kind == "nectar":
             src = [b for b in self.nectar
@@ -265,18 +264,14 @@ class Sandbox:
         self.used = set()
         self.dropped = 0
         self.fire_queue = []
-        # 重置翻转状态机（两个 HIVE 各自独立）
+        # 重置翻转观测状态（物理翻转不用改 qpos，只要把「上次停在哪侧」对齐）
         for a in ("red", "blue"):
-            self.m.tipping[a] = {"state": "idle", "timer": 0.0,
-                                 "start": math.radians(30.0),
-                                 "end": math.radians(30.0),
-                                 "rest": math.radians(30.0),
-                                 "cooldown": 0.0}
-        for a in ("red", "blue"):
+            self.m.tipping[a] = {"state": "idle", "side": 1, "angle": 0.0,
+                                 "cooldown": 0.0, "boost": 0.0, "boost_dir": 1.0}
+            self.m.tipping[a]["angle"] = self.m.data.qpos[self.m.hive_joint_q[a]]
+            self.m.tipping[a]["side"] = 1 if self.m.tipping[a]["angle"] >= 0 else -1
             self.m.data.qpos[self.m.hive_joint_q[a]] = self.m.cfg.hive.stop_angle_rad
-            jid = mujoco.mj_name2id(self.m.model, mujoco.mjtObj.mjOBJ_JOINT,
-                                    f"hive_{a}_hinge")
-            self.m.data.qvel[self.m.model.jnt_dofadr[jid]] = 0.0
+            self.m.data.qvel[self.m.hive_joint_v[a]] = 0.0
         mujoco.mj_forward(self.m.model, self.m.data)
 
     # ------------------------------------------------ 推进 / 渲染

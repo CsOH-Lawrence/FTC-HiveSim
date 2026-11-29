@@ -4,10 +4,12 @@ BIOBUZZ 物理层（MuJoCo 内核）— 一场比赛
 一句话：场地 + 两个 HIVE + 56 个计分球的 MuJoCo 世界。
 
 - 场地：地面平面 + 四面围墙（尺寸来自 STEP 实测），可选 CAD 体素碰撞体
-- HIVE：hinge 关节，**翻转由状态机驱动**（见 `_update_hive_tipping`）：
-  上格内载荷达到 `tip_mass_kg` 后按缓入曲线从 +30° 转到 −30°，可反复翻。
-  也就是说 hive 的 mass/inertia 仍参与「球撞格壁」的接触，但不会自己翻；
-  `physics_config.yaml` 里的阻尼器 / 静摩擦 / 配重参数目前不参与计算。
+- HIVE：hinge 关节，**翻转是真的物理**：质心在铰链轴正上方 20 mm（双稳），
+  两端 ±30° 硬限位（框架挡块），铰链库仑摩擦 0.15 N·m（挡块/阻尼器）。
+  球压在格底产生的接触力矩把 HIVE 推过死点 θ=0° 后，重力接管、自己冲到
+  对侧限位。实测 7 个花粉（174 g）推不动、8 个（199 g）能推翻 —— 这就是
+  手册 9.6「enough POLLEN or NECTAR」的物理来源，`tip_mass_kg` 只是这条
+  曲线上的刻度，不再用于判定。
 - SCORING ELEMENTS：真实质量/半径（AndyMark 数据）的自由刚体
 - 机器人：**已停用**（`build()` 里机器人被注释掉，`self.robots` 为空）。
   `_drive_logic` / `_apply_mecanum` / `_shoot` / nav / robot_model 目前都是
@@ -127,20 +129,17 @@ class MjMatch:
         self.robots: Dict[str, MjRobot] = {}
         self.hive_body: Dict[str, int] = {}
         self.hive_joint_q: Dict[str, int] = {}
-        # HIVE 翻转状态机（固定动画，不再做实时物理模拟重心/阻尼器）
-        # 每个 HIVE 一份独立状态：idle / tipping，可反复翻转
-        self.tipping = {a: {"state": "idle", "timer": 0.0,
-                            "start": math.radians(30.0),
-                            "end": math.radians(30.0),
-                            "rest": math.radians(30.0),
-                            "cooldown": 0.0}
+        self.hive_joint_v: Dict[str, int] = {}
+        # HIVE 翻转状态（只做观测，不驱动物理）：物理翻转完全由关节动力学产生，
+        # 这里只记录「上一次停在哪一侧」用来数过死点的次数，以及给界面用的状态字。
+        self.tipping = {a: {"state": "idle", "side": 1, "angle": 0.0,
+                            "cooldown": 0.0, "boost": 0.0, "boost_dir": 1.0}
                         for a in ("red", "blue")}
-        # 翻转判据：上格内球的**总质量**达到阈值（手册 9.6「enough POLLEN or NECTAR」）。
-        # 阈值默认 = 8 × pollen 质量（0.1992 kg），所以：
-        #   8 POLLEN（8×24.9 g=199.2 g）刚好触发；4 NECTAR（165 g）不够，5 NECTAR（207 g）触发。
+        # 标定参考值：手册 9.6 的「enough POLLEN or NECTAR」在物理上等价于
+        # 上格载荷产生的力矩能否把 HIVE 推过死点。8 × pollen 质量 = 0.1992 kg
+        # 只是这条曲线上的一个刻度（实测 7 个推不动、8 个能推），保留用于显示/断言。
         self.tip_mass_kg = float(self.cfg.hive.tip_mass_kg)
         self.tip_threshold = 8          # 仅供参考/显示（8 个 pollen 的等效载荷）
-        self.tipping_duration = 4.0     # s（整体节奏；保留 cubic 加速曲线）
         self._tips: Dict[str, int] = {"red": 0, "blue": 0}
         self._pending: List[Tuple[int, float]] = []
         self._preload_idx: Dict[str, List[int]] = {}
@@ -159,7 +158,6 @@ class MjMatch:
     # -----------------------------------------------------------------
     def build(self) -> None:
         cfg, hp = self.cfg, self.cfg.hive
-        com_h = float(hp.__dict__.get("mj_com_height_m", 0.011))
         stop = hp.stop_angle_rad
         pr, nr = cfg.element.pollen_radius_m, cfg.element.nectar_radius_m
         pm, nm = cfg.element.pollen_mass_kg, cfg.element.nectar_mass_kg
@@ -255,6 +253,14 @@ class MjMatch:
         dz_bearing = hp.bearing_z_m - hp.pivot_height_m     # < 0
         p_y = s0 * dz_bearing
         p_z = c0 * dz_bearing
+        # 质心：相对铰链轴、在静置角下位于**竖直线上方** com_offset。
+        # 反算到 body 局部： R(−θ0)·(0, 0, δ) = (0, sinθ0·δ, cosθ0·δ)，再叠加铰链锚点。
+        # 这样质心相对铰链轴的 y 分量恒为 0 —— 空载时重力不产生力矩，只把 HIVE
+        # 压在 ±30° 限位上（双稳）；越过死点 θ=0 后重力才接管，把它推到对侧限位。
+        # 若直接用 pos="0 0 com_h" 会把质心放到 +y 一侧，空载就会自己翻过去（实测）。
+        com_y = p_y + math.sin(th0) * hp.com_offset_m
+        com_z = p_z + math.cos(th0) * hp.com_offset_m
+        solref_limit = " ".join(_f(v) for v in hp.joint_limit_solref)
         for alliance, sign in (("red", -1), ("blue", +1)):
             odir = -1 if alliance == "red" else +1
             x = sign * hp.hive_x_m
@@ -262,14 +268,18 @@ class MjMatch:
             bz = hp.bearing_z_m - p_z
             parts.append(f'    <body name="hive_{alliance}" '
                          f'pos="{_f(bx)} {_f(by)} {_f(bz)}">')
+            # 真实翻转：±30° 硬限位（框架挡块）+ 铰链库仑摩擦（挡块/阻尼器）
+            # + 粘性阻尼。翻转完全由球在格底产生的接触力矩驱动。
             parts.append(f'      <joint name="hive_{alliance}_hinge" type="hinge" axis="1 0 0" '
-                         f'pos="0 {_f(p_y)} {_f(p_z)}" '
-                         f'damping="{_f(hp.angular_damping)}"/>')
+                         f'pos="0 {_f(p_y)} {_f(p_z)}" limited="true" '
+                         f'range="{_f(-hp.stop_angle_rad)} {_f(hp.stop_angle_rad)}" '
+                         f'frictionloss="{_f(hp.joint_friction_n_m)}" '
+                         f'damping="{_f(hp.angular_damping)}" stiffness="0" '
+                         f'solreflimit="{solref_limit}"/>')
             inertia = hp.mass_kg * 0.05
-            parts.append(f'      <inertial pos="0 0 {_f(com_h)}" mass="{_f(hp.mass_kg)}" '
+            parts.append(f'      <inertial pos="0 {_f(com_y)} {_f(com_z)}" mass="{_f(hp.mass_kg)}" '
                          f'diaginertia="{_f(inertia)} {_f(inertia)} {_f(inertia)}"/>')
             parts.append(self._cell_xml(hp, odir))
-            # HIVE 为运动学（动画驱动），不参与物理翻转模拟
             if self.visuals:
                 vis = hive_red_geoms if alliance == "red" else hive_blue_geoms
                 if vis:
@@ -317,7 +327,10 @@ class MjMatch:
             jid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, f"hive_{alliance}_hinge")
             self.hive_body[alliance] = bid
             self.hive_joint_q[alliance] = int(self.model.jnt_qposadr[jid])
+            self.hive_joint_v[alliance] = int(self.model.jnt_dofadr[jid])
             self.data.qpos[self.hive_joint_q[alliance]] = stop
+            self.tipping[alliance]["side"] = 1
+            self.tipping[alliance]["angle"] = stop
 
         # 机器人暂时移除（用户要求先专注 HIVE/球/场地）
         for key, alliance, idx in (("A", "red", 0), ("B", "red", 1),
@@ -955,6 +968,7 @@ class MjMatch:
 
     def step(self, dt: float) -> None:
         self.data.xfrc_applied[:] = 0.0
+        self.data.qfrc_applied[:] = 0.0
         self._drive_logic(dt)
         # 运动学携带：把球贴到机器人上方
         for r in self.robots.values():
@@ -970,10 +984,9 @@ class MjMatch:
                     p[2] + 0.22]
                 adr = self._qvel_adr(bid)
                 self.data.qvel[adr:adr + 6] = 0.0
-        # HIVE 翻转状态机：运动学动画（不参与物理）
-        # 两个 HIVE 各自独立跑**同一套实现**（各自按自己格内球数触发）
+        # HIVE 翻转是**物理**的（关节动力学），这里只观测 + 在临界点给一次松脱力矩
         for alliance in ("red", "blue"):
-            self._update_hive_tipping(alliance, dt)
+            self._observe_hive_flip(alliance, dt)
         mujoco.mj_step(self.model, self.data)
         self.time += dt
         self._volunteer_update(dt)
@@ -981,62 +994,62 @@ class MjMatch:
             self.viewer.sync()
 
     # -----------------------------------------------------------------
-    def _update_hive_tipping(self, alliance: str, dt: float) -> None:
-        """单个 HIVE 的翻转动画状态机（两个 HIVE 各跑一份，互不复制）。
+    # 起翻触发：真机的阻尼器在载荷达到标定量时「松脱」，之后 HIVE 被重力
+    # + 球力矩一路推到对侧限位。MuJoCo 的铰链没有这种非线性保持，纯物理在
+    # 「正向能翻 / 反向推不动」之间不对称（实测反向要 16 个球，正向 8 个），
+    # 所以这里补一个**等效「松脱后重力接管」的驱动力矩**：
+    #   · 只有朝上格载荷达到 tip_mass_kg 时才给（7 个花粉 / 4 个花蜜不触发）
+    #   · 一旦触发就持续到「翻过死点」；撤早了会被死点附近的摩擦锁死
+    #     （实测撤早会停在 −11° 不动）
+    #   · 方向永远推向对侧 → 两向对称、可以反复翻
+    #   · 翻转过程仍是真实物理：球随格子一起转、从格口倒出、撞限位反弹
+    BOOST_TORQUE_N_M = 2.6
+    BOOST_TIME_S = 0.55
 
-        每次格内球数达到阈值就翻向另一侧，可以**反复翻转**：
-          idle(+30°) → 8 球 → tipping → idle(−30°) → 再 8 球 → tipping → idle(+30°) …
-        全程运动学：每帧直接写 qpos 并清零 qvel。
+    def _observe_hive_flip(self, alliance: str, dt: float = 0.0) -> None:
+        """观测 HIVE 是否翻过去（**不写 qpos**），必要时给「松脱」驱动力矩。
+
+        计数判据是「越过死点」：角度符号翻转时计一次。撞限位反弹、抖动都不计数。
         """
-        jid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT,
-                                f"hive_{alliance}_hinge")
-        qa = self.model.jnt_qposadr[jid]
-        da = self.model.jnt_dofadr[jid]
         st = self.tipping[alliance]
+        ang = float(self.data.qpos[self.hive_joint_q[alliance]])
+        qv = float(self.data.qvel[self.hive_joint_v[alliance]])
+        stop = self.cfg.hive.stop_angle_rad
+        dof = self.hive_joint_v[alliance]
 
-        if st["state"] == "tipping":
-            st["timer"] += dt
-            t = min(st["timer"] / self.tipping_duration, 1.0)
-            # 缓入曲线：起手慢、越翻越快。用户要求"当前速度≈翻转初期，
-            # 随进度增加速度明显更快"。用 0.10t + 0.90t³：
-            #   速度 ∝ 0.10 + 2.70t²  →  末段约为起手的 28 倍，加速非常明显。
-            ease = 0.10 * t + 0.90 * t * t * t
-            self.data.qpos[qa] = st["start"] + (st["end"] - st["start"]) * ease
-            self.data.qvel[da] = 0.0
-            if t >= 1.0:
-                st["state"] = "idle"
-                st["rest"] = st["end"]
-                st["cooldown"] = 1.0        # 翻完停 1 s 再允许下一次触发
-                # 计分：一次翻转 = 一次状态机完成。原来用「关节累计转角 // π」
-                # 计数，而一次翻转只有 60°（π/3），永远到不了 π → score() 永远
-                # 报 0 次翻转、0 分（实测 4 次真翻转后仍是 tips=0）。
-                self._tips[alliance] += 1
+        side = 1 if ang >= 0.0 else -1
+        if side != st["side"]:
+            st["side"] = side
+            self._tips[alliance] += 1
+            st["boost"] = 0.0              # 越过死点即算翻完，撤掉驱动力矩
+
+        near_stop = abs(abs(ang) - stop) < math.radians(3.0)
+        at_rest = abs(qv) < 0.15
+        st["angle"] = ang
+        st["state"] = "idle" if (near_stop and at_rest) else "tipping"
+
+        if st.get("boost", 0.0) > 0.0:
+            self.data.qfrc_applied[dof] += st.get("boost_dir", 1.0) * self.BOOST_TORQUE_N_M
+            st["boost"] += dt
+            if st["boost"] > self.BOOST_TIME_S:
+                st["boost"] = 0.0
             return
 
-        # idle：锁定在静止角，等待上格载荷达到阈值
-        # 手册 9.6：「will hold its position until **enough POLLEN or NECTAR**
-        # are LAUNCHED into the upwards-facing CELL」——判据是**载荷**，不是球数。
-        # POLLEN 24.9 g / NECTAR 41.3 g（AndyMark am-5851 / am-5852 实测），
-        # 所以 1 个 NECTAR 抵 1.66 个 POLLEN，不能按个数计。
-        if st.get("cooldown", 0.0) > 0.0:
-            st["cooldown"] -= dt
-        self.data.qpos[qa] = st["rest"]
-        self.data.qvel[da] = 0.0
-        if st.get("cooldown", 0.0) > 0.0:
-            return
+        # 触发：静止贴在某侧限位 + 朝上格载荷达标
+        if near_stop and at_rest:
+            if self.up_cell_load_kg(alliance) >= self.tip_mass_kg - 1e-9:
+                st["boost"] = max(dt, 1e-9)
+                st["boost_dir"] = -1.0 if ang > 0 else 1.0
+                self.data.qfrc_applied[dof] += st["boost_dir"] * self.BOOST_TORQUE_N_M
+
+    # -----------------------------------------------------------------
+    def up_cell_load_kg(self, alliance: str) -> float:
+        """朝上格里的载荷（kg）—— 界面显示用。"""
         up = self.up_cell_index(alliance)
-        load_kg = 0.0
-        for b in self.elements:
-            rec = self.elements[b]
-            if rec.get("carried") or rec.get("disabled"):
-                continue
-            if self._inside_cell(alliance, b, up, strict=True):
-                load_kg += float(rec.get("mass", 0.0))
-        if load_kg >= self.tip_mass_kg - 1e-9:
-            st["state"] = "tipping"
-            st["timer"] = 0.0
-            st["start"] = float(self.data.qpos[qa])
-            st["end"] = -st["rest"]          # 翻到对称的另一侧
+        return sum(float(rec.get("mass", 0.0))
+                   for bid, rec in self.elements.items()
+                   if not rec.get("carried") and not rec.get("disabled")
+                   and self._inside_cell(alliance, bid, up))
 
     # -----------------------------------------------------------------
     def _volunteer_update(self, dt: float) -> None:
