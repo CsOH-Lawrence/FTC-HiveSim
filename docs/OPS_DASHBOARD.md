@@ -47,6 +47,18 @@ python run_ops.py --tk          # 旧 Tk + OpenGL 观赛窗
 | `run_accept.py` | 纯命令行验收 REPL |
 | `web/simulator.html` | 第三方浏览器练车，**不是**本控制台 |
 
+## 上传自定义 Java 代码测试
+
+在左轨 **Java AUTO** 区点击 **「上传 / 编辑 Java 测试」**，支持：
+
+- 上传单个或多个 `.java` 文件（自动按 `package` 目录树暂存并识别主 OpMode 入口），也可直接在网页中编辑源码或载入内置示例；
+- 选择内置端口映射模板、导入自定义 `.yaml/.json`，或点击 **「从代码提取」** 扫描 `hardwareMap.get(...)` 生成显式 YAML 供核对；
+- **仅校验与编译**：通过 `tools/robot_config.py` + `javac -encoding UTF-8` 立即返回端口或语法报错；
+- **在 3D 视口实时运行**：将上传的 Java OpMode 接入主 MuJoCo 视口实时观赛（支持暂停、0.25×–4× 倍速、视角旋转及 `full` 模式下 AUTO 结束无缝接力 TELEOP）；
+- **后台快速评测**：无渲染全速跑完 30 s，直接展示 AUTO 得分明细、移动距离与 Java `stdout/stderr`。
+
+对应 HTTP 接口：`GET /api/java/presets`、`POST /api/java/suggest-config`、`POST /api/java/validate`、`POST /api/java/run`、`POST /api/java/stop`。
+
 ## 备注
 
 - Java AUTO / 验收项在后台线程跑，不卡视口。

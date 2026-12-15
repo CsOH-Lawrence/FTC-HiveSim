@@ -17,6 +17,7 @@ from biobuzz_sim.ops import wsutil
 from biobuzz_sim.ops.session import MatchSession
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+MAX_UPLOAD_BYTES = 3 * 1024 * 1024
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -29,10 +30,11 @@ STATIC_TYPES = {
 
 class OpsServer:
     def __init__(self, host: str = "127.0.0.1", port: int = 8765,
-                 seed: int = 0):
+                 seed: int = 0, enable_renderer: bool = True):
         self.host = host
         self.port = int(port)
-        self.session = MatchSession(seed=seed, prefer_gl_present=False)
+        self.session = MatchSession(
+            seed=seed, prefer_gl_present=not bool(enable_renderer))
         self.clients: Set[asyncio.StreamWriter] = set()
         self.mjpeg: Set[asyncio.StreamWriter] = set()
         self._broadcast_lock = asyncio.Lock()
@@ -67,11 +69,45 @@ class OpsServer:
             await self._ws(reader, writer, headers)
             return
 
-        await self._http(writer, method, path)
+        body = b""
+        if method.upper() in ("POST", "PUT"):
+            raw_len = headers.get("content-length", "0")
+            try:
+                content_len = int(raw_len)
+            except ValueError:
+                await self._send_api_json(writer, 400, {
+                    "ok": False, "detail": "Invalid Content-Length",
+                })
+                return
+            if content_len < 0:
+                await self._send_api_json(writer, 400, {
+                    "ok": False, "detail": "Negative Content-Length",
+                })
+                return
+            if content_len > MAX_UPLOAD_BYTES:
+                await self._send_api_json(writer, 413, {
+                    "ok": False,
+                    "detail": f"上传内容过大（最大 {MAX_UPLOAD_BYTES // (1024 * 1024)} MB）",
+                })
+                return
+            if content_len > 0:
+                try:
+                    body = await asyncio.wait_for(
+                        reader.readexactly(content_len), timeout=20.0)
+                except Exception:  # noqa: BLE001
+                    await self._send_api_json(writer, 400, {
+                        "ok": False, "detail": "读取请求体超时或中断",
+                    })
+                    return
+
+        await self._http(writer, method.upper(), path, body)
 
     async def _http(self, writer: asyncio.StreamWriter,
-                    method: str, path: str) -> None:
+                    method: str, path: str, body: bytes = b"") -> None:
         path = unquote(urlparse(path).path or "/")
+        if path.startswith("/api/java/"):
+            await self._api_java(writer, method, path, body)
+            return
         if path in ("/stream", "/stream.mjpg"):
             await self._mjpeg(writer)
             return
@@ -100,10 +136,138 @@ class OpsServer:
             mimetypes.guess_type(str(fp))[0] or "application/octet-stream")
         await self._send(writer, 200, data, ctype)
 
+    async def _send_api_json(self, writer: asyncio.StreamWriter, code: int,
+                             obj: dict) -> None:
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        await self._send(writer, code, data, "application/json; charset=utf-8")
+
+    async def _api_java(self, writer: asyncio.StreamWriter,
+                        method: str, path: str, body: bytes) -> None:
+        from biobuzz_sim.javaauto.upload import (
+            list_presets,
+            prepare_uploaded_java,
+            suggest_config_from_java,
+        )
+
+        try:
+            if path == "/api/java/presets":
+                if method != "GET":
+                    await self._send_api_json(writer, 405, {
+                        "ok": False, "detail": "Method Not Allowed",
+                    })
+                    return
+                data = await asyncio.to_thread(list_presets)
+                data["ok"] = True
+                await self._send_api_json(writer, 200, data)
+                return
+
+            if method != "POST":
+                await self._send_api_json(writer, 405, {
+                    "ok": False, "detail": "Method Not Allowed",
+                })
+                return
+
+            if path == "/api/java/stop":
+                await asyncio.to_thread(self.session.rebuild, None)
+                try:
+                    await self.broadcast(self.session.telemetry())
+                except Exception:  # noqa: BLE001
+                    pass
+                await self._send_api_json(writer, 200, {
+                    "ok": True, "mode": self.session.mode,
+                })
+                return
+
+            try:
+                payload = json.loads(body.decode("utf-8")) if body else {}
+            except Exception as exc:  # noqa: BLE001
+                await self._send_api_json(writer, 400, {
+                    "ok": False, "detail": f"JSON 解析失败：{exc}",
+                })
+                return
+            if not isinstance(payload, dict):
+                await self._send_api_json(writer, 400, {
+                    "ok": False, "detail": "请求体必须是 JSON 对象",
+                })
+                return
+
+            files = payload.get("files") or []
+            entry = payload.get("entry") or None
+            config_yaml = str(payload.get("config_yaml") or "")
+            alliance = payload.get("alliance") or None
+            if alliance not in ("red", "blue"):
+                alliance = None
+
+            if path == "/api/java/suggest-config":
+                try:
+                    res = await asyncio.to_thread(
+                        suggest_config_from_java, files, alliance or "red")
+                    await self._send_api_json(writer, 200, res)
+                except ValueError as exc:
+                    await self._send_api_json(writer, 400, {
+                        "ok": False, "detail": str(exc),
+                    })
+                return
+
+            if path == "/api/java/validate":
+                def _do_validate():
+                    prep = prepare_uploaded_java(
+                        files=files,
+                        config_text=config_yaml,
+                        entry_name=entry,
+                        alliance=alliance,
+                    )
+                    try:
+                        return prep.to_public_dict()
+                    finally:
+                        prep.cleanup()
+
+                res = await asyncio.to_thread(_do_validate)
+                await self._send_api_json(writer, 200 if res.get("ok") else 400, res)
+                return
+
+            if path == "/api/java/run":
+                seed_val = payload.get("seed")
+                seed = int(seed_val) if seed_val is not None and str(seed_val) != "" else None
+                mode = "full" if payload.get("mode") == "full" else "auto_only"
+                run_kind = "headless" if payload.get("run_kind") == "headless" else "live"
+                if run_kind == "live":
+                    res = await asyncio.to_thread(
+                        self.session.start_live_java,
+                        files, config_yaml, entry, seed, mode, alliance,
+                    )
+                else:
+                    res = await asyncio.to_thread(
+                        self.session.run_uploaded_java_headless,
+                        files, config_yaml, entry, seed, mode, alliance,
+                    )
+                try:
+                    await self.broadcast(self.session.telemetry())
+                except Exception:  # noqa: BLE001
+                    pass
+                await self._send_api_json(writer, 200 if res.get("ok") else 400, res)
+                return
+
+            await self._send_api_json(writer, 404, {
+                "ok": False, "detail": f"未知接口：{path}",
+            })
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            await self._send_api_json(writer, 500, {
+                "ok": False, "detail": f"服务端异常：{exc}",
+            })
+
     async def _send(self, writer: asyncio.StreamWriter, code: int,
                     body: bytes, ctype: str) -> None:
-        reason = {200: "OK", 403: "Forbidden", 404: "Not Found"}.get(
-            code, "OK")
+        reason = {
+            200: "OK",
+            400: "Bad Request",
+            403: "Forbidden",
+            404: "Not Found",
+            405: "Method Not Allowed",
+            413: "Payload Too Large",
+            500: "Internal Server Error",
+        }.get(code, "OK")
         hdr = (
             f"HTTP/1.1 {code} {reason}\r\n"
             f"Content-Type: {ctype}\r\n"

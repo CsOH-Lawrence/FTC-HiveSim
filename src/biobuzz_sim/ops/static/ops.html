@@ -43,13 +43,18 @@
       <button type="button" id="btnAim">AIM MAP</button>
 
       <h3>Java AUTO</h3>
+      <button type="button" id="btnOpenUpload" class="btn-primary">上传 / 编辑 Java 测试</button>
+      <div class="java-live-bar hidden" id="javaLiveBar">
+        <span id="javaLiveLabel">LIVE JAVA</span>
+        <button type="button" id="btnStopJava" class="btn-danger">停止</button>
+      </div>
       <select id="javaWhich">
         <option value="autoshoot">autoshoot</option>
         <option value="pinpoint">pinpoint</option>
         <option value="dual">dual</option>
       </select>
-      <button type="button" id="btnJava">跑 Java → 26</button>
-      <pre class="hint" id="javaDetail"></pre>
+      <button type="button" id="btnJava">跑内置示例 → 26</button>
+      <pre class="hint java-detail" id="javaDetail"></pre>
 
       <h3>验收</h3>
       <select id="acceptKey">
@@ -130,6 +135,75 @@
       <pre id="acceptDetail"></pre>
     </div>
   </footer>
+</div>
+
+<div class="modal-backdrop hidden" id="uploadModal" role="dialog" aria-modal="true" aria-labelledby="uploadTitle">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div class="modal-title" id="uploadTitle">上传自定义 FTC Java 代码测试</div>
+      <span class="pill" id="uploadJdkPill">JDK 检测中…</span>
+      <div class="spacer"></div>
+      <button type="button" id="btnCloseUpload" class="btn-ghost">✕ 关闭</button>
+    </div>
+    <div class="modal-body">
+      <div class="upload-col">
+        <div class="col-bar">
+          <span class="col-label">Java 源文件（支持单文件 / 多文件）</span>
+          <select id="uploadExampleSelect" class="inline-select">
+            <option value="">载入内置示例…</option>
+          </select>
+          <button type="button" id="btnNewJava">+ 新建</button>
+        </div>
+        <div class="dropzone" id="javaDropZone">
+          <div>拖拽 <b>.java</b>（可同时拖入 <b>.yaml/.json</b> 端口配置）到这里，或点击选择文件</div>
+          <input type="file" id="javaFileInput" accept=".java,.yaml,.yml,.json" multiple class="hidden"/>
+        </div>
+        <div class="file-tabs" id="javaFileTabs"></div>
+        <textarea id="javaCodeEditor" class="code-editor" spellcheck="false"
+                  placeholder="// 在此上传或粘贴你的 FTC LinearOpMode / OpMode 代码…"></textarea>
+      </div>
+
+      <div class="upload-col">
+        <div class="col-bar">
+          <span class="col-label">端口映射配置（YAML / JSON）</span>
+          <select id="uploadConfigPreset" class="inline-select"></select>
+          <button type="button" id="btnSuggestConfig" title="扫描代码中的 hardwareMap.get 自动生成显式 YAML 模板">从代码提取</button>
+          <button type="button" id="btnUploadCfg">导入配置</button>
+          <input type="file" id="cfgFileInput" accept=".yaml,.yml,.json" class="hidden"/>
+        </div>
+        <textarea id="configYamlEditor" class="code-editor yaml-editor" spellcheck="false"
+                  placeholder="# robot_config.yaml（左侧设备名 → 右侧模拟器端口）"></textarea>
+
+        <div class="run-opts">
+          <label>范围
+            <select id="uploadRunMode">
+              <option value="auto_only">仅 AUTO (30s)</option>
+              <option value="full">整场 AUTO → TELEOP</option>
+            </select>
+          </label>
+          <label>联盟
+            <select id="uploadAlliance">
+              <option value="">自动识别</option>
+              <option value="red">红方 (A/B)</option>
+              <option value="blue">蓝方 (C/D)</option>
+            </select>
+          </label>
+          <label>Seed
+            <input id="uploadSeed" type="number" value="0" min="0"/>
+          </label>
+        </div>
+
+        <div class="action-bar">
+          <button type="button" id="btnUploadValidate">仅校验与编译</button>
+          <button type="button" id="btnUploadRunLive" class="btn-primary">在 3D 视口实时运行</button>
+          <button type="button" id="btnUploadRunHeadless">后台快速评测</button>
+        </div>
+
+        <div class="out-label">校验 / 编译 / 评测输出</div>
+        <pre id="uploadOutput" class="upload-output">选择示例或上传你的 .java 文件，点击「仅校验与编译」或直接运行。</pre>
+      </div>
+    </div>
+  </div>
 </div>
 <script src="/ops.js"></script>
 </body>

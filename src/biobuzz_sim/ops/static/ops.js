@@ -187,7 +187,24 @@
     });
     const java = t.java || {};
     if (java.state && java.state !== "idle") {
-      $("javaDetail").textContent = `${java.which || "?"} ${java.state}\n${(java.detail || "").slice(0, 220)}`;
+      const head = `${java.which || "?"} [${java.state}]${java.run_kind ? " · " + java.run_kind : ""}`;
+      $("javaDetail").textContent = `${head}\n${(java.detail || "").slice(0, 600)}`;
+      if (uploadState.watchingHeadless && java.run_kind === "headless" && java.state !== "running") {
+        uploadState.watchingHeadless = false;
+        setUploadOutput(`${head}\n${java.detail || ""}`, java.state === "PASS" ? "ok" : "err");
+      }
+    } else if (java.state === "idle") {
+      $("javaDetail").textContent = "";
+    }
+    const isLive = t.mode === "java_live" || t.mode === "java_live_teleop";
+    const liveBar = $("javaLiveBar");
+    if (liveBar) {
+      liveBar.classList.toggle("hidden", !isLive);
+      if (isLive) {
+        const cls = (java.main_class || java.which || "Java").split(".").pop();
+        $("javaLiveLabel").textContent =
+          (t.mode === "java_live_teleop" ? "TELEOP · " : "LIVE · ") + cls;
+      }
     }
     const key = $("acceptKey").value;
     for (const k of ["all_auto", key]) {
@@ -295,6 +312,13 @@
     }, { passive: false });
 
     window.addEventListener("keydown", (e) => {
+      if (!$("uploadModal").classList.contains("hidden")) {
+        if (e.key === "Escape") {
+          closeUploadModal();
+          e.preventDefault();
+        }
+        return;
+      }
       const tag = (e.target && e.target.tagName) || "";
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key.toLowerCase();
@@ -325,6 +349,391 @@
       keys.delete(k === " " ? "space" : k);
     });
     window.addEventListener("blur", () => keys.clear());
+    bindUploadUI();
+  }
+
+  // ---------------- 自定义 Java 上传与测试 ----------------
+  const uploadState = {
+    loaded: false,
+    presets: { configs: [], examples: [], jdk_ok: false, jdk_path: "" },
+    files: [],          // [{ name, content }]
+    activeIdx: 0,
+    entryName: "",
+    watchingHeadless: false,
+  };
+
+  function setUploadOutput(text, tone) {
+    const el = $("uploadOutput");
+    if (!el) return;
+    el.textContent = text;
+    el.className = "upload-output" + (tone ? " " + tone : "");
+  }
+
+  function syncActiveEditorToState() {
+    if (uploadState.files.length > 0 && uploadState.files[uploadState.activeIdx]) {
+      uploadState.files[uploadState.activeIdx].content = $("javaCodeEditor").value;
+    }
+  }
+
+  function renderFileTabs() {
+    const box = $("javaFileTabs");
+    box.innerHTML = "";
+    uploadState.files.forEach((f, idx) => {
+      const tab = document.createElement("div");
+      tab.className = "file-tab" + (idx === uploadState.activeIdx ? " active" : "");
+      const isEntry = f.name === uploadState.entryName;
+
+      const star = document.createElement("span");
+      star.className = "entry-star";
+      star.title = isEntry ? "当前入口 OpMode" : "点击设为入口 OpMode";
+      star.textContent = isEntry ? "★" : "☆";
+      star.onclick = (ev) => {
+        ev.stopPropagation();
+        uploadState.entryName = f.name;
+        renderFileTabs();
+      };
+
+      const label = document.createElement("span");
+      label.textContent = f.name;
+
+      const del = document.createElement("span");
+      del.className = "tab-x";
+      del.textContent = "×";
+      del.title = "移除文件";
+      del.onclick = (ev) => {
+        ev.stopPropagation();
+        syncActiveEditorToState();
+        uploadState.files.splice(idx, 1);
+        if (uploadState.entryName === f.name) {
+          uploadState.entryName = uploadState.files[0] ? uploadState.files[0].name : "";
+        }
+        uploadState.activeIdx = Math.max(0, Math.min(uploadState.activeIdx, uploadState.files.length - 1));
+        renderFileTabs();
+        loadActiveEditor();
+      };
+
+      tab.onclick = () => {
+        syncActiveEditorToState();
+        uploadState.activeIdx = idx;
+        renderFileTabs();
+        loadActiveEditor();
+      };
+      tab.appendChild(star);
+      tab.appendChild(label);
+      tab.appendChild(del);
+      box.appendChild(tab);
+    });
+  }
+
+  function loadActiveEditor() {
+    const ed = $("javaCodeEditor");
+    const cur = uploadState.files[uploadState.activeIdx];
+    ed.value = cur ? cur.content : "";
+  }
+
+  function upsertJavaFile(name, content, makeEntry) {
+    syncActiveEditorToState();
+    const clean = (name || "MyAuto.java").replace(/^.*[\\/]/, "");
+    const existing = uploadState.files.findIndex((f) => f.name.toLowerCase() === clean.toLowerCase());
+    if (existing >= 0) {
+      uploadState.files[existing].content = content;
+      uploadState.activeIdx = existing;
+    } else {
+      uploadState.files.push({ name: clean, content });
+      uploadState.activeIdx = uploadState.files.length - 1;
+    }
+    if (makeEntry || !uploadState.entryName) {
+      uploadState.entryName = uploadState.files[uploadState.activeIdx].name;
+    }
+    renderFileTabs();
+    loadActiveEditor();
+  }
+
+  async function ensureUploadPresets() {
+    if (uploadState.loaded) return;
+    try {
+      const r = await fetch("/api/java/presets", { cache: "no-store" });
+      const data = await r.json();
+      uploadState.presets = data;
+      uploadState.loaded = true;
+
+      const pill = $("uploadJdkPill");
+      if (data.jdk_ok) {
+        pill.textContent = "JDK 就绪 ✓";
+        pill.style.color = "var(--green)";
+      } else {
+        pill.textContent = "未检测到 JDK";
+        pill.style.color = "var(--red)";
+      }
+
+      const cfgSel = $("uploadConfigPreset");
+      cfgSel.innerHTML = "";
+      (data.configs || []).forEach((c) => {
+        const opt = document.createElement("option");
+        opt.value = c.id;
+        opt.textContent = c.label;
+        cfgSel.appendChild(opt);
+      });
+      if ((data.configs || []).length > 0 && !$("configYamlEditor").value.trim()) {
+        $("configYamlEditor").value = data.configs[0].content;
+      }
+
+      const exSel = $("uploadExampleSelect");
+      exSel.innerHTML = '<option value="">载入内置示例…</option>';
+      (data.examples || []).forEach((ex) => {
+        const opt = document.createElement("option");
+        opt.value = ex.id;
+        opt.textContent = ex.label;
+        exSel.appendChild(opt);
+      });
+
+      if (uploadState.files.length === 0 && (data.examples || []).length > 0) {
+        const first = data.examples[0];
+        upsertJavaFile(first.filename, first.content, true);
+      }
+    } catch (err) {
+      setUploadOutput(`加载预设失败：${err}`, "err");
+    }
+  }
+
+  function openUploadModal() {
+    $("uploadSeed").value = $("seedInput").value || "0";
+    $("uploadModal").classList.remove("hidden");
+    ensureUploadPresets();
+  }
+
+  function closeUploadModal() {
+    syncActiveEditorToState();
+    $("uploadModal").classList.add("hidden");
+  }
+
+  function collectUploadPayload() {
+    syncActiveEditorToState();
+    return {
+      files: uploadState.files.map((f) => ({ name: f.name, content: f.content })),
+      entry: uploadState.entryName || (uploadState.files[0] && uploadState.files[0].name) || "",
+      config_yaml: $("configYamlEditor").value,
+      mode: $("uploadRunMode").value,
+      alliance: $("uploadAlliance").value || null,
+      seed: Number($("uploadSeed").value || 0),
+    };
+  }
+
+  async function handlePickedFiles(fileList) {
+    if (!fileList || fileList.length === 0) return;
+    let addedJava = 0;
+    let addedCfg = 0;
+    for (const file of Array.from(fileList)) {
+      const text = await file.text();
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith(".java")) {
+        const looksOpMode = /@(Autonomous|TeleOp)\b|extends\s+(LinearOpMode|OpMode)\b/.test(text);
+        upsertJavaFile(file.name, text, looksOpMode || uploadState.files.length === 0);
+        addedJava++;
+      } else if (lower.endsWith(".yaml") || lower.endsWith(".yml") || lower.endsWith(".json")) {
+        $("configYamlEditor").value = text;
+        addedCfg++;
+      }
+    }
+    if (addedJava || addedCfg) {
+      setUploadOutput(
+        `已载入 ${addedJava} 个 Java 文件、${addedCfg} 份配置文件。可点击「仅校验与编译」或直接运行。`,
+        "ok",
+      );
+    } else {
+      setUploadOutput("未识别到 .java / .yaml / .json 文件。", "err");
+    }
+  }
+
+  async function postJson(url, payload) {
+    const r = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await r.json();
+    return { ok: r.ok && data.ok, status: r.status, data };
+  }
+
+  function bindUploadUI() {
+    $("btnOpenUpload").onclick = openUploadModal;
+    $("btnCloseUpload").onclick = closeUploadModal;
+    $("uploadModal").addEventListener("click", (e) => {
+      if (e.target === $("uploadModal")) closeUploadModal();
+    });
+
+    $("btnStopJava").onclick = async () => {
+      try {
+        await fetch("/api/java/stop", { method: "POST" });
+      } catch (_) {}
+    };
+
+    const dz = $("javaDropZone");
+    const fi = $("javaFileInput");
+    dz.onclick = () => fi.click();
+    fi.onchange = async (e) => {
+      await handlePickedFiles(e.target.files);
+      fi.value = "";
+    };
+    dz.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dz.classList.add("dragover");
+    });
+    dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+    dz.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      dz.classList.remove("dragover");
+      await handlePickedFiles(e.dataTransfer && e.dataTransfer.files);
+    });
+
+    $("btnUploadCfg").onclick = () => $("cfgFileInput").click();
+    $("cfgFileInput").onchange = async (e) => {
+      await handlePickedFiles(e.target.files);
+      $("cfgFileInput").value = "";
+    };
+
+    $("uploadConfigPreset").onchange = (e) => {
+      const hit = (uploadState.presets.configs || []).find((c) => c.id === e.target.value);
+      if (hit) $("configYamlEditor").value = hit.content;
+    };
+
+    $("uploadExampleSelect").onchange = (e) => {
+      const hit = (uploadState.presets.examples || []).find((ex) => ex.id === e.target.value);
+      if (!hit) return;
+      uploadState.files = [];
+      uploadState.entryName = "";
+      upsertJavaFile(hit.filename, hit.content, true);
+      if (hit.default_config) {
+        const cfg = (uploadState.presets.configs || []).find((c) => c.id === hit.default_config);
+        if (cfg) {
+          $("uploadConfigPreset").value = cfg.id;
+          $("configYamlEditor").value = cfg.content;
+        }
+      }
+      setUploadOutput(`已载入示例：${hit.filename}（可修改后直接运行）`, "ok");
+      e.target.value = "";
+    };
+
+    $("btnNewJava").onclick = () => {
+      const name = window.prompt("新 Java 文件名（例如 MyAuto.java）：", "MyAuto.java");
+      if (!name) return;
+      const fname = name.endsWith(".java") ? name : `${name}.java`;
+      const cls = fname.replace(/\.java$/i, "");
+      const tmpl =
+        `package org.firstinspires.ftc.teamcode;\n\n` +
+        `import com.qualcomm.robotcore.eventloop.opmode.Autonomous;\n` +
+        `import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;\n` +
+        `import com.qualcomm.robotcore.hardware.DcMotor;\n\n` +
+        `@Autonomous(name = "${cls}")\n` +
+        `public class ${cls} extends LinearOpMode {\n` +
+        `    @Override\n` +
+        `    public void runOpMode() {\n` +
+        `        DcMotor lf = hardwareMap.get(DcMotor.class, "leftFront");\n` +
+        `        DcMotor rf = hardwareMap.get(DcMotor.class, "rightFront");\n` +
+        `        DcMotor lb = hardwareMap.get(DcMotor.class, "leftBack");\n` +
+        `        DcMotor rb = hardwareMap.get(DcMotor.class, "rightBack");\n` +
+        `        waitForStart();\n` +
+        `        lf.setPower(0.5); rf.setPower(0.5); lb.setPower(0.5); rb.setPower(0.5);\n` +
+        `        sleep(800);\n` +
+        `        lf.setPower(0); rf.setPower(0); lb.setPower(0); rb.setPower(0);\n` +
+        `    }\n` +
+        `}\n`;
+      upsertJavaFile(fname, tmpl, true);
+    };
+
+    $("javaCodeEditor").addEventListener("keydown", (e) => {
+      if (e.key === "Tab") {
+        e.preventDefault();
+        const el = e.target;
+        const s = el.selectionStart;
+        const end = el.selectionEnd;
+        el.value = el.value.slice(0, s) + "    " + el.value.slice(end);
+        el.selectionStart = el.selectionEnd = s + 4;
+      }
+    });
+
+    $("btnSuggestConfig").onclick = async () => {
+      const payload = collectUploadPayload();
+      if (!payload.files.length) {
+        setUploadOutput("请先上传或新建一个 .java 文件。", "err");
+        return;
+      }
+      setUploadOutput("正在扫描 hardwareMap.get(...) 生成端口配置…", "run");
+      try {
+        const { ok, data } = await postJson("/api/java/suggest-config", {
+          files: payload.files,
+          alliance: payload.alliance || "red",
+        });
+        if (ok && data.yaml_text) {
+          $("configYamlEditor").value = data.yaml_text;
+          const warn = (data.unmapped || []).length
+            ? `\n未自动映射项（请按需手动确认）：\n- ${data.unmapped.join("\n- ")}`
+            : "";
+          setUploadOutput(`已生成端口配置模板（自动映射 ${data.mapped_count} 项），请核对后运行。${warn}`, "ok");
+        } else {
+          setUploadOutput(data.detail || "提取失败", "err");
+        }
+      } catch (err) {
+        setUploadOutput(`请求失败：${err}`, "err");
+      }
+    };
+
+    $("btnUploadValidate").onclick = async () => {
+      const payload = collectUploadPayload();
+      setUploadOutput("正在校验端口映射并调用 javac 编译…", "run");
+      try {
+        const { ok, data } = await postJson("/api/java/validate", payload);
+        if (ok) {
+          setUploadOutput(
+            `✓ ${data.detail}\n\n${data.ports_summary || ""}`,
+            "ok",
+          );
+        } else {
+          setUploadOutput(`✗ [${data.stage || "error"}]\n${data.detail || "校验失败"}`, "err");
+        }
+      } catch (err) {
+        setUploadOutput(`请求失败：${err}`, "err");
+      }
+    };
+
+    $("btnUploadRunLive").onclick = async () => {
+      const payload = collectUploadPayload();
+      payload.run_kind = "live";
+      setUploadOutput("正在编译并在 3D 视口启动实时仿真…", "run");
+      try {
+        const { ok, data } = await postJson("/api/java/run", payload);
+        if (ok) {
+          setUploadOutput(`✓ 已在主视口启动：${data.main_class}（${data.alliance} · ${data.mode}）`, "ok");
+          closeUploadModal();
+        } else {
+          setUploadOutput(`✗ [${data.stage || "error"}]\n${data.detail || "启动失败"}`, "err");
+        }
+      } catch (err) {
+        setUploadOutput(`请求失败：${err}`, "err");
+      }
+    };
+
+    $("btnUploadRunHeadless").onclick = async () => {
+      const payload = collectUploadPayload();
+      payload.run_kind = "headless";
+      uploadState.watchingHeadless = true;
+      setUploadOutput("正在编译并启动后台快速评测…", "run");
+      try {
+        const { ok, data } = await postJson("/api/java/run", payload);
+        if (ok) {
+          setUploadOutput(
+            `⏳ 后台全速评测运行中：${data.main_class}（seed=${data.seed}, mode=${data.mode}）\n完成后会自动在此显示得分与 stdout…`,
+            "run",
+          );
+        } else {
+          uploadState.watchingHeadless = false;
+          setUploadOutput(`✗ [${data.stage || "error"}]\n${data.detail || "启动失败"}`, "err");
+        }
+      } catch (err) {
+        uploadState.watchingHeadless = false;
+        setUploadOutput(`请求失败：${err}`, "err");
+      }
+    };
   }
 
   bind();
