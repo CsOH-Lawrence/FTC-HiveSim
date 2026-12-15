@@ -1,0 +1,64 @@
+# Team 38361 实车 PedroPath 端口映射（适配 BIOBUZZ-Coding / BIOBUZZ-Coding-v2）
+# 直接把 Auto_38361_PedroPath_UnderHive.java + PedroPathAutoBase.java + pedro/* + vision/* 拖入网页测试
+name: "Team 38361 实车 PedroPath（红 A）"
+
+motors:
+  leftFront:
+    sim: m_A0
+    kind: drive
+    inverted: false
+  rightFront:
+    sim: m_A1
+    kind: drive
+    inverted: false
+  leftRear:
+    sim: m_A2
+    kind: drive
+    inverted: false
+  rightRear:
+    sim: m_A3
+    kind: drive
+    inverted: false
+  intake:
+    sim: m_A_intake
+    kind: intake
+  feeder:
+    sim: m_A_intake2
+    kind: intake
+  shooterUp:
+    sim: m_A_launch0
+    kind: launch
+  shooterDown:
+    sim: m_A_launch1
+    kind: launch
+
+servos:
+  shovelLeft:
+    sim: servo_A_hood
+    range_deg: [0, 180]
+  shovelRight:
+    sim: servo_A_claw
+    range_deg: [0, 180]
+  baffle:
+    sim: servo_A_aux0
+    range_deg: [0, 180]
+  turretLeft:
+    sim: servo_A_aux1
+    range_deg: [0, 180]
+  turretRight:
+    sim: servo_A_aux2
+    range_deg: [0, 180]
+
+sensors:
+  pinpoint:
+    sim: sensor_A_pinpoint
+    kind: pinpoint
+    # 对齐实车 Constants.java（FORWARD/STRAFE_POD_SIGN = -1，卷尺标定 ticks/in 与轮偏置）
+    encoder_x_sign: -1.0
+    encoder_y_sign: -1.0
+    ticks_per_inch: 306.9255
+    forward_pod_lateral_offset_in: -5.019685
+    strafe_pod_forward_offset_in: -2.952756
+  limelight:
+    sim: sensor_A_limelight
+    kind: limelight

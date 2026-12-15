@@ -1,8 +1,12 @@
 package com.qualcomm.robotcore.hardware;
 
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
+import com.qualcomm.hardware.lynx.LynxModule;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -35,8 +39,32 @@ public class HardwareMap {
     /** 端口名 → 接线反向（YAML motors.*.inverted，true = 接线反了）。 */
     public static final Map<String, Boolean> MOTOR_INVERTED = new HashMap<>();
 
+    /** Pinpoint 端口名 → 可选标定参数（encoder_x_sign / encoder_y_sign / ticks_per_inch / offsets）。 */
+    public static final Map<String, Map<String, Double>> PINPOINT_PARAMS = new HashMap<>();
+
+    /** 标称 12.6V 电压传感器列表（供 TeleOp 等读取电池电压）。 */
+    public final List<VoltageSensor> voltageSensor =
+        Collections.<VoltageSensor>singletonList(() -> 12.6);
+
     /** 同名设备复用同一实例，避免重复 get() 导致反转/功率状态分裂。 */
     private final Map<String, Object> devices = new HashMap<>();
+
+    @SuppressWarnings("unchecked")
+    public <T> List<T> getAll(Class<? extends T> clazz) {
+        if (clazz == LynxModule.class) {
+            return Collections.emptyList();
+        }
+        if (clazz == VoltageSensor.class) {
+            return (List<T>) voltageSensor;
+        }
+        List<T> out = new ArrayList<>();
+        for (Object dev : devices.values()) {
+            if (clazz.isInstance(dev)) {
+                out.add((T) dev);
+            }
+        }
+        return out;
+    }
 
     @SuppressWarnings("unchecked")
     public <T> T get(Class<? extends T> clazz, String name) {

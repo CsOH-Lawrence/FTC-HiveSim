@@ -15,6 +15,7 @@ package com.qualcomm.robotcore.eventloop.opmode;
 public abstract class LinearOpMode extends OpMode {
 
     private boolean stopped = false;
+    private boolean started = false;
     private int sleepSeq = 0;
 
     public abstract void runOpMode() throws InterruptedException;
@@ -59,7 +60,17 @@ public abstract class LinearOpMode extends OpMode {
         // 同一程序跑出不同轨迹（2026-12-05 实测：t0 分别 11.0292 / 11.0250，
         // 差整整一个物理步，最终位置在 -1.43~-1.25 之间漂）。
         // 真实 FTC 里 waitForStart 也只是等，不产生硬件指令，语义一致。
+        started = true;
         markStart();
+    }
+
+    /** 模拟器无 DS START 按钮：首次询问即视为已开赛，避免 while (!isStarted()) 死等。 */
+    public boolean isStarted() {
+        if (!started) {
+            started = true;
+            markStart();
+        }
+        return true;
     }
 
     public boolean opModeIsActive() {

@@ -32,9 +32,11 @@ for _car in ("A", "B", "C", "D"):
     MOTOR_PORTS[f"m_{_car}_intake2"] = (f"intake_{_car}1", "intake")
     MOTOR_PORTS[f"m_{_car}_launch0"] = (f"launch_{_car}0", "launch")
     MOTOR_PORTS[f"m_{_car}_launch1"] = (f"launch_{_car}1", "launch")
-    # 舵机：阶段 1 会在 MJCF 里加 position 执行器
+    # 舵机：仅做状态记录，不引入物理关节（见 docs/JAVA_AUTO.md §9.4）
     MOTOR_PORTS[f"servo_{_car}_hood"] = (f"servo_{_car}_hood_j", "servo")
     MOTOR_PORTS[f"servo_{_car}_claw"] = (f"servo_{_car}_claw_j", "servo")
+    for _si in range(4):
+        MOTOR_PORTS[f"servo_{_car}_aux{_si}"] = (f"servo_{_car}_aux{_si}_j", "servo")
 
 SERVO_PORTS = {k: v for k, v in MOTOR_PORTS.items()
                if v[1] == "servo"}
@@ -48,6 +50,7 @@ for _car in ("A", "B", "C", "D"):
     SENSOR_PORTS[f"sensor_{_car}_touch"] = "touch"
     SENSOR_PORTS[f"imu_{_car}"] = "imu"
     SENSOR_PORTS[f"sensor_{_car}_pinpoint"] = "pinpoint"
+    SENSOR_PORTS[f"sensor_{_car}_limelight"] = "limelight"
 
 SECTIONS = ("motors", "servos", "sensors")
 

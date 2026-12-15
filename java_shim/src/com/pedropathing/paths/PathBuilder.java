@@ -3,13 +3,19 @@ package com.pedropathing.paths;
 import com.pedropathing.math.Pose;
 
 /**
- * Pedro Pathing 路径构建器的模拟桩
- * （PedroDrive 只用到 {@code Paths.line(a,b).linear(a,b)} /
- * {@code Paths.curve(a,c,b).linear(a,b)} 这条链，linear 直接产出 Path）。
+ * Pedro Pathing 路径构建器（继承 {@link Path}，同时兼容 2.x/3.x 链式写法）。
  */
-public class PathBuilder {
+public class PathBuilder extends Path {
 
-    public Path linear(Pose start, Pose end) {
-        return new Path();
+    public PathBuilder() {
+        super();
+    }
+
+    public PathBuilder(Pose start, Pose end) {
+        super(start, end);
+    }
+
+    public PathBuilder(Pose start, Pose control, Pose end) {
+        super(start, control, end);
     }
 }

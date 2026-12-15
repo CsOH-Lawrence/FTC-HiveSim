@@ -36,6 +36,7 @@ _SHIM_CACHE_DIR: Optional[Path] = None
 _BUILTIN_CONFIG_PRESETS: Tuple[Tuple[str, str, str], ...] = (
     ("robot_config_A", "红 A 基础（四驱+吸球+发射+IMU）", "robot_config_A.yaml"),
     ("robot_config_A_pinpoint", "红 A + Pinpoint 闭环", "robot_config_A_pinpoint.yaml"),
+    ("robot_config_38361_pedro", "Team 38361 实车 PedroPath 映射", "robot_config_38361_pedro.yaml"),
     ("robot_config_AB", "红 A+B 双车", "robot_config_AB.yaml"),
     ("robot_config_starterbot_A", "StarterBot 红 A", "robot_config_starterbot_A.yaml"),
     ("robot_config_starterbot_AB", "StarterBot 红 A+B", "robot_config_starterbot_AB.yaml"),
@@ -43,6 +44,7 @@ _BUILTIN_CONFIG_PRESETS: Tuple[Tuple[str, str, str], ...] = (
 
 _BUILTIN_JAVA_EXAMPLES: Tuple[Tuple[str, str, str, str], ...] = (
     ("AutoShoot", "AutoShoot（单车开环投篮）", "AutoShoot.java", "robot_config_A"),
+    ("AutoPedroDemo", "AutoPedroDemo（Pedro 3.x 路径跟随）", "AutoPedroDemo.java", "robot_config_A_pinpoint"),
     ("AutoShootPinpoint", "AutoShootPinpoint（Pinpoint 闭环）", "AutoShootPinpoint.java", "robot_config_A_pinpoint"),
     ("DualShoot", "DualShoot（A+B 双车协同）", "DualShoot.java", "robot_config_AB"),
     ("DriveBack", "DriveBack（最小起步示例）", "DriveBack.java", "robot_config_A"),
@@ -223,7 +225,14 @@ def suggest_config_from_java(
     drive_fallback = [f"m_{car}0", f"m_{car}1", f"m_{car}2", f"m_{car}3"]
     intake_fallback = [f"m_{car}_intake", f"m_{car}_intake2"]
     launch_fallback = [f"m_{car}_launch0", f"m_{car}_launch1"]
-    servo_fallback = [f"servo_{car}_hood", f"servo_{car}_claw"]
+    servo_fallback = [
+        f"servo_{car}_hood",
+        f"servo_{car}_claw",
+        f"servo_{car}_aux0",
+        f"servo_{car}_aux1",
+        f"servo_{car}_aux2",
+        f"servo_{car}_aux3",
+    ]
 
     def _first_free(cands: Sequence[str]) -> Optional[str]:
         for c in cands:
@@ -294,6 +303,9 @@ def suggest_config_from_java(
             if "pinpoint" in low or any(c == "GoBildaPinpointDriver" for c in classes):
                 sim = _pick(f"sensor_{car}_pinpoint")
                 kind = "pinpoint"
+            elif "limelight" in low or any(c == "Limelight3A" for c in classes):
+                sim = _pick(f"sensor_{car}_limelight")
+                kind = "limelight"
             elif "imu" in low or any(c in ("IMU", "BNO055IMU") for c in classes):
                 sim = _pick(f"imu_{car}")
                 kind = "imu"

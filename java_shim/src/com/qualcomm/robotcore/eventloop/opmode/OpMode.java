@@ -24,6 +24,9 @@ import com.qualcomm.robotcore.util.SharedBus;
  */
 public abstract class OpMode {
 
+    /** 当前正在运行的模拟 OpMode 实例（供 Follower.update() 推进模拟步与 Pinpoint 读模拟时钟）。 */
+    private static volatile OpMode activeSimInstance = null;
+
     /** 由启动器注入。 */
     public SharedBus bus;
 
@@ -82,6 +85,7 @@ public abstract class OpMode {
     // ------------------------------------------------------------ 模拟器内部
     /** 由启动器调用：注入总线与设备数。 */
     public void initForSim(SharedBus bus, int motorCount, int servoCount) {
+        activeSimInstance = this;
         this.bus = bus;
         ElapsedTime.setDefaultBus(bus);
         DcMotorImpl.resetRegistry();
@@ -89,6 +93,25 @@ public abstract class OpMode {
         MotorBus.servo = new double[servoCount];
         MotorBus.reset();
         syncFromBus();
+    }
+
+    /** 供 Pedro Follower 等不直接持有 OpMode 引用的闭环组件推进一步模拟。 */
+    public static void stepActiveFromShim() {
+        OpMode cur = activeSimInstance;
+        if (cur == null || cur.bus == null || cur.isStopRequested()) {
+            return;
+        }
+        try {
+            cur.stepOnce();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** 返回当前模拟时钟（秒）；未连模拟总线时返回 0。 */
+    public static double simTimeFromShim() {
+        OpMode cur = activeSimInstance;
+        return (cur != null && cur.bus != null) ? cur.bus.simTime() : 0.0;
     }
 
     /** 把当前功率提交给模拟器并等它走下一步，随后同步编码器/传感器。 */

@@ -81,12 +81,29 @@ motors:
 
 def test_list_presets_returns_configs_and_examples():
     data = list_presets()
-    assert len(data["configs"]) >= 3
-    assert len(data["examples"]) >= 3
+    assert len(data["configs"]) >= 4
+    assert len(data["examples"]) >= 4
     cfg_ids = {c["id"] for c in data["configs"]}
     assert "robot_config_A" in cfg_ids
+    assert "robot_config_38361_pedro" in cfg_ids
     ex_ids = {e["id"] for e in data["examples"]}
     assert "AutoShoot" in ex_ids
+    assert "AutoPedroDemo" in ex_ids
+
+
+def test_pedro_pathing_closed_loop_demo():
+    """验证 Pedro Pathing 3.x Follower + Foresight + Mecanum + Pinpoint 真实闭环跟线。"""
+    if find_jdk() is None:
+        pytest.skip("没有 JDK")
+    root = Path(__file__).resolve().parents[1]
+    demo = (root / "examples" / "java" / "AutoPedroDemo.java").read_text(encoding="utf-8")
+    cfg = (root / "examples" / "java" / "robot_config_A_pinpoint.yaml").read_text(encoding="utf-8")
+    prep = prepare_uploaded_java([{"name": "AutoPedroDemo.java", "content": demo}], cfg)
+    assert prep.ok is True, prep.detail
+    out = run_prepared_headless(prep, seed=0, mode="auto_only", max_seconds=5.0)
+    assert out["ok"] is True, out
+    assert out["moved_m"] > 0.35
+    assert "PEDRO_END=" in out["stdout"]
 
 
 def test_suggest_config_extracts_valid_yaml():

@@ -48,6 +48,7 @@ public final class JavaLauncher {
         fillInt(HardwareMap.SERVO_INDEX, ports.get("servo_index"));
         fillInt(HardwareMap.SENSOR_INDEX, ports.get("sensor_index"));
         fillBool(HardwareMap.MOTOR_INVERTED, ports.get("motor_inverted"));
+        fillPinpointParams(HardwareMap.PINPOINT_PARAMS, ports.get("pinpoint_params"));
 
         int nMotor = (int) num(ports.get("n_motor"));
         int nServo = (int) num(ports.get("n_servo"));
@@ -143,6 +144,22 @@ public final class JavaLauncher {
         for (Map.Entry<String, Object> e
                 : ((Map<String, Object>) src).entrySet()) {
             dst.put(e.getKey(), Boolean.valueOf(String.valueOf(e.getValue())));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void fillPinpointParams(Map<String, Map<String, Double>> dst, Object src) {
+        dst.clear();
+        if (!(src instanceof Map)) return;
+        for (Map.Entry<String, Object> e : ((Map<String, Object>) src).entrySet()) {
+            if (!(e.getValue() instanceof Map)) continue;
+            Map<String, Double> inner = new HashMap<>();
+            for (Map.Entry<String, Object> kv : ((Map<String, Object>) e.getValue()).entrySet()) {
+                if (kv.getValue() instanceof Number) {
+                    inner.put(kv.getKey(), ((Number) kv.getValue()).doubleValue());
+                }
+            }
+            dst.put(e.getKey(), inner);
         }
     }
 

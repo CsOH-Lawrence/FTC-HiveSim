@@ -109,15 +109,18 @@ init() → init_loop()×3 → start() → loop()×N（每轮 stepOnce）→ stop
 ## 4. 受支持的 API 子集与桩
 
 **真身（有行为）**：电机（功率/编码器/RTP 闭环）、舵机、触碰、IMU、
-Pinpoint 里程计、距离、颜色、Gamepad 字段、Range、Telemetry、导航换算类。
+Pinpoint 里程计（位姿 + 仿真 X/Y 编码轮 ticks + 角速度）、距离、颜色、
+Gamepad 字段、Range、Telemetry、导航换算类、**Pedro Pathing 3.x**
+（`Follower` + `Foresight` + `Mecanum` + `Paths.line/curve` + `Localizer` + `Matrix`/`Angle`/`Timer` 闭环跟随）。
 
 **桩（能编译、恒无效/空转，不报错）**：
 
-- `Limelight3A` —— `getLatestResult()` 恒 `isValid()==false`（模拟器没有视觉）；
-- `com.pedropathing.*` —— `Follower` 全空转（Pedro 是纯算法库，需要真里程计喂）。
+- `Limelight3A` —— `getLatestResult()` 恒 `isValid()==false`（模拟器没有视觉，自瞄自动降级盲射）；
+- `LynxModule` —— 批量缓存模式配置安全空操作。
 
-> 用到视觉/自动瞄准、Pedro 自动路径的代码能编译注册、能跑，但**视觉与路径跟不会生效**。
-> 这两块要真效果，得在模拟器里另建相机/路径模型，超出本次范围。
+> 现已支持将 Team 38361 实车 PedroPath 自动程序（如 `Auto_38361_PedroPath_UnderHive.java`
+> + `PedroPathAutoBase.java` + `pedro/*` + `vision/*`，配合 `examples/java/robot_config_38361_pedro.yaml`）
+> 原样拖入网页运维台，编译并真正在 MuJoCo 物理中走 Pedro 路径。
 
 ---
 

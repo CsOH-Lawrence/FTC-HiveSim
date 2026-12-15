@@ -322,6 +322,25 @@ class JavaMatch:
         # SensorReader 对 imu/pinpoint 输出 3 个浮点，其余占 1 格；
         # 索引必须按步长累加。
         sensor_kinds = self._sensor_kind_map()
+        pinpoint_params: Dict[str, Dict[str, float]] = {}
+        for _n, spec in (self.cfg.get("sensors") or {}).items():
+            if not isinstance(spec, dict):
+                continue
+            sim = spec.get("sim")
+            if not sim or sensor_kinds.get(sim) != "pinpoint":
+                continue
+            pdict: Dict[str, float] = {}
+            for k in (
+                "encoder_x_sign",
+                "encoder_y_sign",
+                "ticks_per_inch",
+                "forward_pod_lateral_offset_in",
+                "strafe_pod_forward_offset_in",
+            ):
+                if k in spec and isinstance(spec[k], (int, float)):
+                    pdict[k] = float(spec[k])
+            if pdict:
+                pinpoint_params[sim] = pdict
         sensor_index: Dict[str, int] = {}
         sensor_off = 0
         for sim in self.sensor_sim:
@@ -330,6 +349,7 @@ class JavaMatch:
         mapping = {
             "name_to_sim": name_to_sim,
             "motor_inverted": motor_inverted,
+            "pinpoint_params": pinpoint_params,
             "servo_name_to_sim": servo_name_to_sim,
             "sensor_name_to_sim": sensor_name_to_sim,
             "motor_index": {sim: i for i, sim in enumerate(self.motor_sim)},
